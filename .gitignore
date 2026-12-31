@@ -5,7 +5,7 @@ scripts/*
 !scripts/.gitkeep
 assets/*
 !assets/.gitkeep
-common-assets/*
+!common-assets/*
 !common-assets/.gitkeep
 ref-assets/
 ref-assets/*
