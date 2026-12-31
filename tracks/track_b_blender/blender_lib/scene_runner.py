@@ -22,7 +22,7 @@ REPO_ROOT = TRACK_B_ROOT.parent.parent
 if str(TRACK_B_ROOT) not in sys.path:
     sys.path.insert(0, str(TRACK_B_ROOT))
 
-from blender_lib import camera_rails, cutaway, lighting, primitives, safe_bpy
+from blender_lib import camera_rails, cutaway, environment, lighting, materials, primitives, safe_bpy
 
 
 def _parse_args() -> argparse.Namespace:
@@ -72,11 +72,14 @@ def _build_default_beat_scene(
     episode_dir: Path,
     frame_start: int,
     frame_end: int,
+    angle_offset_deg: float = 0.0,
 ) -> None:
     palette = manifest.get("palette", {})
-    lighting.setup_studio_lighting(manifest.get("style", "explainer_3d"))
+    style = manifest.get("style", "explainer_3d")
+    environment.setup_environment(scene, style=style, ground_z=-1.65)
+    lighting.setup_studio_lighting(style)
 
-    # Optional hero prop lookup (gracefully returns None when assets/ is empty)
+    # Optional hero prop lookup (checks episode assets, series shared assets, and assets/3d/hero_props)
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:
         if beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") == "cutaway_reveal":
@@ -91,6 +94,8 @@ def _build_default_beat_scene(
         camera_hint=beat.get("camera_hint", "orbit_slow"),
         frame_start=frame_start,
         frame_end=frame_end,
+        video_format=manifest.get("format", "short"),
+        angle_offset_deg=angle_offset_deg,
     )
 
 
@@ -113,6 +118,8 @@ def main() -> None:
 
     lib_bundle = {
         "safe_bpy": safe_bpy,
+        "environment": environment,
+        "materials": materials,
         "lighting": lighting,
         "camera_rails": camera_rails,
         "primitives": primitives,
@@ -126,12 +133,25 @@ def main() -> None:
         and (args.beat is None or int(b.get("index", -1)) == args.beat)
     ]
 
+    prev_signature: tuple[str, str, str] | None = None
     for beat in target_beats:
         b_idx = int(beat["index"])
         dur_sec = max(0.5, float(beat["end_sec"]) - float(beat["start_sec"]))
         n_frames = max(2, int(round(dur_sec * fps)))
         frame_start = 1
         frame_end = n_frames
+
+        # Beat Variety Rule: never reuse identical camera + visual_mode + prop across consecutive beats
+        sig = (
+            str(beat.get("camera_hint", "")),
+            str(beat.get("visual_mode", "")),
+            str(beat.get("prop_name", "")),
+        )
+        angle_offset = 0.0
+        if prev_signature == sig:
+            angle_offset = 42.0 if (b_idx % 2 == 0) else -42.0
+            print(f"[blender] Beat Variety Rule: shifting beat {b_idx} camera angle by {angle_offset:+.0f} deg")
+        prev_signature = sig
 
         scene = safe_bpy.clear_scene()
         world_rgb = (0.07, 0.03, 0.02) if manifest.get("style") == "mythology_3d" else (0.03, 0.05, 0.09)
@@ -147,9 +167,12 @@ def main() -> None:
         scene.frame_end = frame_end
 
         if hook_mod is not None and hasattr(hook_mod, "build_beat_scene"):
+            environment.setup_environment(scene, style=manifest.get("style", "explainer_3d"), ground_z=-1.65)
             hook_mod.build_beat_scene(scene, beat, manifest, lib_bundle)
         else:
-            _build_default_beat_scene(scene, beat, manifest, episode_dir, frame_start, frame_end)
+            _build_default_beat_scene(
+                scene, beat, manifest, episode_dir, frame_start, frame_end, angle_offset_deg=angle_offset
+            )
 
         if args.still_only:
             mid_frame = max(frame_start, (frame_start + frame_end) // 2)

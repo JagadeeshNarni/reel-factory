@@ -1,4 +1,4 @@
-"""Unified CLI for reel-factory pipeline."""
+"""Unified CLI for reel-factory v2.0 pipeline (dual-format, reference-first 3D, dialogue lint, series gate)."""
 
 from __future__ import annotations
 
@@ -6,19 +6,30 @@ import argparse
 import sys
 
 from engine.align import align_episode
+from engine.asset_qa import run_asset_qa
+from engine.mesh_gen import generate_hero_meshes
 from engine.packager import package_episode, render_final_video
 from engine.qa_inspector import run_qa_inspection
+from engine.ref_fetcher import fetch_references
 from engine.router import route_episode
-from engine.script_gen import generate_script
+from engine.script_gen import DialogueLintError, generate_script, lint_dialogue, load_beats
+from engine.series_planner import (
+    approve_series,
+    continue_series,
+    load_series,
+    plan_series,
+    rework_series_part1,
+    run_series_part1,
+)
 from engine.stager import stage_episode
-from engine.story_gen import generate_story
+from engine.story_gen import generate_story, load_story_brief
 from engine.tts_engine import generate_audio
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m engine.cli",
-        description="reel-factory: dual-track automated short-form video factory",
+        description="reel-factory v2.0: dual-track, dual-format automated video factory",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -32,17 +43,47 @@ def build_parser() -> argparse.ArgumentParser:
         default="felt_2d",
     )
     p_story.add_argument("--lang", default="en")
+    p_story.add_argument("--format", choices=["short", "youtube"], default="short")
+    p_story.add_argument(
+        "--ending",
+        choices=["auto", "follow", "next_part", "youtube_cta"],
+        default="auto",
+    )
     p_story.add_argument("--duration", type=float, default=15.0)
+    p_story.add_argument("--series-id", default=None)
+    p_story.add_argument("--part-number", type=int, default=None)
+    p_story.add_argument("--total-parts", type=int, default=None)
+    p_story.add_argument("--series-badge", default=None)
     p_story.add_argument("--brief-json", default=None)
 
-    p_script = sub.add_parser("script", help="Generate script, beats, and validated social JSON")
+    p_script = sub.add_parser("script", help="Generate script, beats, and validated social JSON (with dialogue lint)")
     p_script.add_argument("--id", required=True)
     p_script.add_argument("--beats-json", default=None)
     p_script.add_argument("--social-json", default=None)
+    p_script.add_argument("--skip-lint", action="store_true")
+
+    p_lint = sub.add_parser("lint", help="Run Casual Storyteller dialogue linter on an existing episode")
+    p_lint.add_argument("--id", required=True)
 
     p_route = sub.add_parser("route", help="Route episode to Track A (2D), Track B (3D), or Hybrid")
     p_route.add_argument("--id", required=True)
     p_route.add_argument("--track", choices=["auto", "2d", "3d", "hybrid"], default="auto")
+
+    p_refs = sub.add_parser("refs", help="Fetch real-world Wikimedia Commons reference photos")
+    p_refs.add_argument("--id", required=True)
+    p_refs.add_argument("--query", action="append", default=None, help="Explicit search query (repeatable)")
+    p_refs.add_argument("--max-per-subject", type=int, default=2)
+    p_refs.add_argument("--series-id", default=None)
+
+    p_mesh = sub.add_parser("mesh", help="Generate or resolve textured .glb hero meshes from reference photos")
+    p_mesh.add_argument("--id", required=True)
+    p_mesh.add_argument("--backend", default=None)
+    p_mesh.add_argument("--series-id", default=None)
+    p_mesh.add_argument("--strict", action="store_true")
+
+    p_aqa = sub.add_parser("asset-qa", help="Render 4-angle Blender turntable side-by-side with real reference photo")
+    p_aqa.add_argument("--id", required=True)
+    p_aqa.add_argument("--prop", default=None)
 
     p_audio = sub.add_parser("audio", help="Synthesize narration and mix master_audio.wav (-14 LUFS)")
     p_audio.add_argument("--id", required=True)
@@ -73,10 +114,60 @@ def build_parser() -> argparse.ArgumentParser:
     p_rebuild.add_argument("--id", required=True)
     p_rebuild.add_argument("--beat", type=int, required=True)
 
+    p_series = sub.add_parser("series", help="Multi-part series planner and Part-1 approval gate")
+    s_sub = p_series.add_subparsers(dest="series_cmd", required=True)
+
+    sp_plan = s_sub.add_parser("plan", help="Auto-split topic into 1..5 parts and save scripts/<id>_series.json")
+    sp_plan.add_argument("--series-id", required=True)
+    sp_plan.add_argument("--topic", required=True)
+    sp_plan.add_argument("--mode", choices=["auto", "real", "fiction"], default="auto")
+    sp_plan.add_argument(
+        "--style",
+        choices=["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"],
+        default="explainer_3d",
+    )
+    sp_plan.add_argument("--lang", default="en")
+    sp_plan.add_argument("--format", choices=["short", "youtube"], default="short")
+    sp_plan.add_argument("--track", choices=["auto", "2d", "3d", "hybrid"], default="auto")
+    sp_plan.add_argument("--parts", default="auto", help="auto | 1 | 2..5")
+    sp_plan.add_argument("--voice", default=None)
+
+    sp_p1 = s_sub.add_parser("run-part1", help="Generate & render Part 1 ONLY, then HARD STOP for user confirmation")
+    sp_p1.add_argument("--series-id", required=True)
+    sp_p1.add_argument("--duration", type=float, default=15.0)
+    sp_p1.add_argument("--with-refs", action="store_true")
+    sp_p1.add_argument("--no-render", action="store_true")
+
+    sp_rw = s_sub.add_parser("rework-part1", help="Rework Part 1, propagate locked_continuity, and STOP again")
+    sp_rw.add_argument("--series-id", required=True)
+    sp_rw.add_argument(
+        "--style",
+        choices=["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"],
+        default=None,
+    )
+    sp_rw.add_argument("--voice", default=None)
+    sp_rw.add_argument("--duration", type=float, default=15.0)
+    sp_rw.add_argument("--no-render", action="store_true")
+
+    sp_app = s_sub.add_parser("approve", help="Approve Part 1 and unlock Parts 2..N")
+    sp_app.add_argument("--series-id", required=True)
+
+    sp_cont = s_sub.add_parser("continue", help="Run Parts 2..N (blocked unless approval_status == approved_for_remaining)")
+    sp_cont.add_argument("--series-id", required=True)
+    sp_cont.add_argument("--duration", type=float, default=15.0)
+    sp_cont.add_argument("--no-render", action="store_true")
+
+    sp_stat = s_sub.add_parser("status", help="Show series approval status and parts breakdown")
+    sp_stat.add_argument("--series-id", required=True)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -88,21 +179,66 @@ def main(argv: list[str] | None = None) -> int:
             style=args.style,
             language=args.lang,
             target_duration_sec=args.duration,
+            video_format=args.format,
+            ending_mode=args.ending,
+            series_id=args.series_id,
+            part_number=args.part_number,
+            total_parts=args.total_parts,
+            series_badge=args.series_badge,
             brief_json_path=args.brief_json,
         )
-        print(f"[story] Created scripts/{args.id}_story.md (mode={brief.mode}, style={brief.style})")
+        print(
+            f"[story] Created scripts/{args.id}_story.md "
+            f"(mode={brief.mode}, style={brief.style}, format={brief.format})"
+        )
 
     elif args.command == "script":
-        spec = generate_script(
-            episode_id=args.id,
-            beats_json_path=args.beats_json,
-            social_json_path=args.social_json,
-        )
-        print(f"[script] Generated {len(spec.beats)} beats and validated social package for {args.id}")
+        try:
+            spec = generate_script(
+                episode_id=args.id,
+                beats_json_path=args.beats_json,
+                social_json_path=args.social_json,
+                skip_lint=args.skip_lint,
+            )
+        except DialogueLintError as exc:
+            print(f"[lint ERROR]\n{exc}", file=sys.stderr)
+            return 2
+        print(f"[script] Generated {len(spec.beats)} beats (dialogue lint passed) for {args.id}")
+
+    elif args.command == "lint":
+        brief = load_story_brief(args.id)
+        beats = load_beats(args.id)
+        issues = lint_dialogue(beats, brief)
+        if issues:
+            print(f"[lint] FAILED ({len(issues)} issue(s)):\n" + "\n".join(f"  - {i}" for i in issues))
+            return 2
+        print(f"[lint] PASSED: {args.id} complies with Casual Storyteller & format rules.")
 
     elif args.command == "route":
         dec = route_episode(episode_id=args.id, requested_track=args.track)
-        print(f"[route] {dec.selected_track} ({dec.composition_id}) — {dec.routing_reason}")
+        print(f"[route] {dec.selected_track} ({dec.composition_id}) - {dec.routing_reason}")
+
+    elif args.command == "refs":
+        rm = fetch_references(
+            episode_id=args.id,
+            queries=args.query,
+            max_per_subject=args.max_per_subject,
+            series_id=args.series_id,
+        )
+        print(f"[refs] Fetched {len(rm.refs)} reference photo(s) for {args.id}")
+
+    elif args.command == "mesh":
+        res = generate_hero_meshes(
+            episode_id=args.id,
+            backend_override=args.backend,
+            series_id=args.series_id,
+            strict=args.strict,
+        )
+        print(f"[mesh] Processed {len(res)} hero prop(s) for {args.id}")
+
+    elif args.command == "asset-qa":
+        out = run_asset_qa(episode_id=args.id, prop_name=args.prop)
+        print(f"[asset-qa] Real-vs-3D comparison ready: {out}")
 
     elif args.command == "audio":
         meta = generate_audio(
@@ -124,7 +260,10 @@ def main(argv: list[str] | None = None) -> int:
             render_3d=not args.skip_3d,
             still_only=args.still_only,
         )
-        print(f"[stage] Synced {manifest.episode_id} ({manifest.duration_frames} frames) to active_episode/")
+        print(
+            f"[stage] Synced {manifest.episode_id} ({manifest.width}x{manifest.height}, "
+            f"{manifest.duration_frames} frames) to active_episode/"
+        )
 
     elif args.command == "qa":
         sheet = run_qa_inspection(episode_id=args.id, beat_index=args.beat)
@@ -141,6 +280,66 @@ def main(argv: list[str] | None = None) -> int:
         stage_episode(episode_id=args.id, render_3d=True, still_only=False, beat_index=args.beat)
         sheet = run_qa_inspection(episode_id=args.id, beat_index=args.beat)
         print(f"[rebuild] Rebuilt beat {args.beat} and updated {sheet}")
+
+    elif args.command == "series":
+        if args.series_cmd == "plan":
+            sm = plan_series(
+                series_id=args.series_id,
+                topic=args.topic,
+                mode=args.mode,
+                style=args.style,
+                language=args.lang,
+                video_format=args.format,
+                track=args.track,
+                parts=args.parts,
+                voice=args.voice,
+            )
+            print(
+                f"[series] Planned '{sm.series_id}': {sm.total_parts} part(s) "
+                f"(format={sm.format}, mode={sm.story_mode}, status={sm.approval_status})"
+            )
+            for p in sm.parts:
+                print(f"  Part {p.part_number}/{sm.total_parts}: {p.episode_id} | ending={p.ending_mode} | {p.title}")
+
+        elif args.series_cmd == "run-part1":
+            run_series_part1(
+                series_id=args.series_id,
+                duration_sec=args.duration,
+                run_refs_and_mesh=args.with_refs,
+                render=not args.no_render,
+            )
+
+        elif args.series_cmd == "rework-part1":
+            rework_series_part1(
+                series_id=args.series_id,
+                style=args.style,
+                voice=args.voice,
+                duration_sec=args.duration,
+                render=not args.no_render,
+            )
+
+        elif args.series_cmd == "approve":
+            approve_series(series_id=args.series_id)
+
+        elif args.series_cmd == "continue":
+            try:
+                continue_series(
+                    series_id=args.series_id,
+                    duration_sec=args.duration,
+                    render=not args.no_render,
+                )
+            except PermissionError as exc:
+                print(f"[series GUARD] {exc}", file=sys.stderr)
+                return 3
+
+        elif args.series_cmd == "status":
+            sm = load_series(args.series_id)
+            print(
+                f"Series '{sm.series_id}' | format={sm.format} | parts={sm.total_parts} | "
+                f"approval_status={sm.approval_status}"
+            )
+            for p in sm.parts:
+                print(f"  Part {p.part_number}: {p.episode_id} | status={p.status} | ending={p.ending_mode}")
 
     return 0
 

@@ -38,6 +38,12 @@ def generate_story(
     style: str = "felt_2d",
     language: str = "en",
     target_duration_sec: float = 15.0,
+    video_format: str = "short",
+    ending_mode: str = "auto",
+    series_id: str | None = None,
+    part_number: int | None = None,
+    total_parts: int | None = None,
+    series_badge: str | None = None,
     brief_json_path: str | None = None,
 ) -> StoryBrief:
     """Create and validate a StoryBrief, writing scripts/<id>_story.md."""
@@ -47,11 +53,23 @@ def generate_story(
     if brief_json_path:
         raw = json.loads(Path(brief_json_path).read_text(encoding="utf-8"))
         raw.setdefault("episode_id", episode_id)
+        raw.setdefault("format", video_format)
+        raw.setdefault("ending_mode", ending_mode)
+        if series_id:
+            raw.setdefault("series_id", series_id)
+        if part_number is not None:
+            raw.setdefault("part_number", part_number)
+        if total_parts is not None:
+            raw.setdefault("total_parts", total_parts)
+        if series_badge:
+            raw.setdefault("series_badge", series_badge)
         brief = StoryBrief.model_validate(raw)
     else:
         resolved_mode = classify_story_mode(topic, mode)
         clean_topic = topic.strip().rstrip(".")
         title = clean_topic[:72]
+        if series_badge is None and part_number and total_parts and total_parts > 1:
+            series_badge = f"PART {part_number:02d} / {total_parts:02d}"
 
         if resolved_mode == "real":
             brief = StoryBrief(
@@ -60,11 +78,17 @@ def generate_story(
                 mode="real",
                 style=style,  # type: ignore[arg-type]
                 language=language,
+                format=video_format,  # type: ignore[arg-type]
+                ending_mode=ending_mode,  # type: ignore[arg-type]
+                series_id=series_id,
+                part_number=part_number,
+                total_parts=total_parts,
+                series_badge=series_badge,
                 title=title,
-                hook=f"Most people overlook the hidden mechanism behind {clean_topic}.",
+                hook="Wait until you see the hidden trick holding this whole thing together!",
                 premise=(
-                    f"A concise, factually grounded breakdown of {clean_topic}, "
-                    "focusing on observable mechanics and verifiable principles without fabricated dates or quotes."
+                    f"A sharp, casual, factually grounded breakdown of {clean_topic}, "
+                    "focusing on observable mechanics without fabricated dates or quotes."
                 ),
                 target_duration_sec=target_duration_sec,
                 source_notes=[
@@ -81,8 +105,14 @@ def generate_story(
                 mode="fiction",
                 style=style,  # type: ignore[arg-type]
                 language=language,
+                format=video_format,  # type: ignore[arg-type]
+                ending_mode=ending_mode,  # type: ignore[arg-type]
+                series_id=series_id,
+                part_number=part_number,
+                total_parts=total_parts,
+                series_badge=series_badge,
                 title=title,
-                hook=f"Inside a silent vault, one impossible mechanism wakes up: {clean_topic}.",
+                hook="Nobody heard the vault door unlock, until a blue hum shook the floor!",
                 premise=(
                     f"An original micro-story exploring {clean_topic} through a focused 3-act visual reveal."
                 ),
@@ -97,7 +127,7 @@ def generate_story(
                         "Act 2 (Turn): A cutaway reveals counter-rotating rings storing compressed starlight.",
                         "Act 3 (Payoff): The core aligns and projects a map toward an uncharted world.",
                     ],
-                    payoff_or_twist="The machine is not a power plant—it is a beacon answering a signal from home.",
+                    payoff_or_twist="The machine is not a power plant; it is a beacon answering a signal from home.",
                     locked_character_appearance="Deep navy coat with copper trim, compact lantern visor, steady silhouette",
                 ),
                 spatial_cues=_default_spatial_cues(style, "fiction"),

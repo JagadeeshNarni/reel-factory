@@ -49,6 +49,11 @@ def render_final_video(episode_id: str) -> Path:
     return out_mp4
 
 
+def _format_chapter_ts(sec: float) -> str:
+    total = max(0, int(sec))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
 def _render_companion_md(
     manifest: EpisodeManifest,
     social: SocialUploadPackage,
@@ -61,30 +66,52 @@ def _render_companion_md(
     tw_weight = twitter_weighted_length(tw.post_text)
     yt_tags_str = ", ".join(yt.tags)
     yt_desc_bytes = len(yt.description.encode("utf-8"))
+    series_label = f" ({manifest.series_badge})" if manifest.series_badge else ""
 
     beat_rows = [
-        "| Beat | Start (s) | End (s) | Visual Mode | Track | Camera | Pill | Counter |",
-        "|---:|---:|---:|---|---|---|---|---|",
+        "| Beat | Role | Start (s) | End (s) | Visual Mode | Track | Camera | Pill | Counter |",
+        "|---:|---|---:|---:|---|---|---|---|---|",
     ]
+    chapters: list[str] = []
     for b in manifest.beats:
         beat_rows.append(
-            f"| {b.index} | {b.start_sec:.2f} | {b.end_sec:.2f} | `{b.visual_mode}` | "
+            f"| {b.index} | `{b.role}` | {b.start_sec:.2f} | {b.end_sec:.2f} | `{b.visual_mode}` | "
             f"`{b.render_track}` | `{b.camera_hint}` | {b.on_screen_pill or '-'} | {b.counter_overlay or '-'} |"
         )
+        chapters.append(f"{_format_chapter_ts(b.start_sec)} {b.on_screen_pill or f'Part {b.index}'}")
 
     narration_full = " ".join(b.narration.strip() for b in manifest.beats)
     assets_lines = (
         "\n".join(f"- `{a}`" for a in manifest.assets_used)
         if manifest.assets_used
-        else "- None (empty `assets/` — 100% procedural & Google Fonts fallback)"
+        else "- None (empty `assets/` — 100% procedural PBR & Google Fonts fallback)"
     )
 
     rebuild_cmd = (
         f"python -m engine.cli rebuild --id {manifest.episode_id} --beat 1"
     )
+    yt_section_title = (
+        "YouTube 16:9 Long-Form Upload Details"
+        if manifest.format == "youtube"
+        else "YouTube Shorts Upload Details"
+    )
+    ig_section_title = (
+        "Instagram Teaser Promo Details"
+        if manifest.format == "youtube"
+        else "Instagram Reels Upload Details"
+    )
+    chapters_block = (
+        "\n### Auto-Generated YouTube Chapters\n```text\n" + "\n".join(chapters) + "\n```\n"
+        if manifest.format == "youtube"
+        else ""
+    )
 
     return f"""---
 id: {manifest.episode_id}
+format: {manifest.format}
+ending_mode: {manifest.ending_mode}
+series_id: {manifest.series_id or "standalone"}
+series_badge: "{manifest.series_badge or ''}"
 story_mode: {manifest.story_mode}
 track_selected: {manifest.selected_track}
 language: {manifest.language}
@@ -96,9 +123,9 @@ qa_status: {manifest.qa_status}
 created_at: "{manifest.created_at}"
 ---
 
-# {manifest.title} (`{manifest.episode_id}`)
+# {manifest.title}{series_label} (`{manifest.episode_id}`)
 
-## Instagram Reels Upload Details
+## {ig_section_title}
 - **Hook Line ({len(ig.hook_line)}/125 chars):** {ig.hook_line}
 - **Caption Length:** {len(ig.caption)}/2200 chars | **Hashtags:** {len(ig.hashtags)} (valid 3-5)
 - **Cover Frame Timestamp:** `{ig.cover_frame_timestamp_sec}s` | **Cover Text:** `{ig.cover_text}`
@@ -129,7 +156,7 @@ created_at: "{manifest.created_at}"
 {tw.reply_thread_or_cta or ''}
 ```
 
-## YouTube Shorts Upload Details
+## {yt_section_title}
 - **Title ({len(yt.title)}/100 chars):** {yt.title}
 - **Description Size:** {yt_desc_bytes}/5000 UTF-8 bytes
 - **Tags ({len(yt_tags_str)}/500 chars):** `{yt_tags_str}`
@@ -139,7 +166,7 @@ created_at: "{manifest.created_at}"
 - **Thumbnail Timestamp:** `{yt.thumbnail_frame_timestamp_sec}s` | **Thumbnail Text:** `{yt.thumbnail_text}`
 - **Pinned Comment CTA:** {yt.pinned_comment_cta}
 - **Language & Captions:** {yt.language_and_captions}
-
+{chapters_block}
 ### Copy-Paste Description
 ```text
 {yt.description}
@@ -166,7 +193,7 @@ created_at: "{manifest.created_at}"
 ## QA Log
 - **Status:** `{qa_log.get('status', manifest.qa_status)}`
 - **Beats Inspected:** {qa_log.get('beats_inspected', len(manifest.beats))}
-- **Safe-Zone Guides:** {qa_log.get('safe_zone_guides', '9:16 subject + caption zones')}
+- **Safe-Zone Guides:** {qa_log.get('safe_zone_guides', f'{manifest.format} subject + caption zones')}
 - **Contact Sheet:** `{qa_log.get('contact_sheet', f'workspace/{manifest.episode_id}/qa_contact_sheet.png')}`
 
 ## Rebuild Command

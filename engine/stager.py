@@ -33,12 +33,21 @@ def build_manifest(
     ep_dir = ensure_episode_workspace(episode_id)
 
     styles_cfg = load_yaml("styles.yaml")
+    formats_cfg = load_yaml("formats.yaml").get("formats", {})
+    fmt_cfg = formats_cfg.get(brief.format, formats_cfg.get("short", {}))
     video_cfg = styles_cfg["video"]
     preset = styles_cfg["presets"][brief.style]
 
-    fps = int(video_cfg.get("fps", 30))
-    width = int(video_cfg.get("width", 1080))
-    height = int(video_cfg.get("height", 1920))
+    fps = int(fmt_cfg.get("fps", video_cfg.get("fps", 30)))
+    width = int(fmt_cfg.get("width", video_cfg.get("width", 1080)))
+    height = int(fmt_cfg.get("height", video_cfg.get("height", 1920)))
+
+    resolved_ending = brief.ending_mode
+    if resolved_ending == "auto":
+        if brief.part_number and brief.total_parts and brief.part_number < brief.total_parts:
+            resolved_ending = "next_part"
+        else:
+            resolved_ending = fmt_cfg.get("default_ending", "follow")
 
     audio_meta_path = ep_dir / "audio_meta.json"
     audio_meta = (
@@ -76,6 +85,12 @@ def build_manifest(
         story_mode=brief.mode,
         style=brief.style,
         language=brief.language,
+        format=brief.format,
+        ending_mode=resolved_ending,  # type: ignore[arg-type]
+        series_id=brief.series_id,
+        part_number=brief.part_number,
+        total_parts=brief.total_parts,
+        series_badge=brief.series_badge,
         fps=fps,
         width=width,
         height=height,

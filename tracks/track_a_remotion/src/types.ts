@@ -7,6 +7,7 @@ export interface PuppetPose {
 
 export interface BeatSpec {
   index: number;
+  role?: 'hook' | 'reveal_bridge' | 'body' | 'outro_cta';
   start_sec: number;
   end_sec: number;
   narration: string;
@@ -17,6 +18,7 @@ export interface BeatSpec {
   sfx_cue?: string | null;
   scene_description?: string;
   prop_name?: string | null;
+  ref_query?: string | null;
   palette_override?: Record<string, string> | null;
   puppet_pose?: PuppetPose | null;
   svg_icon?: string | null;
@@ -42,6 +44,12 @@ export interface EpisodeManifest {
   story_mode: 'real' | 'fiction';
   style: 'felt_2d' | 'motion_2d' | 'explainer_3d' | 'mythology_3d';
   language: string;
+  format?: 'short' | 'youtube';
+  ending_mode?: 'auto' | 'follow' | 'next_part' | 'youtube_cta';
+  series_id?: string | null;
+  part_number?: number | null;
+  total_parts?: number | null;
+  series_badge?: string | null;
   fps: number;
   width: number;
   height: number;

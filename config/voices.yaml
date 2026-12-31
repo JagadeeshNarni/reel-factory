@@ -24,6 +24,9 @@ backends:
     description: "Pluggable external / Kaggle TTS worker command hook"
     env_cmd: "KAGGLE_TTS_HOOK_CMD"
 
+  edge_tts:
+    description: "Free Microsoft Edge Neural TTS fallback for Indic & global languages (no API key required)"
+
 languages:
   en:
     backend: kokoro_onnx
@@ -45,19 +48,25 @@ languages:
 
   te:
     backend: sarvam
+    fallback_backend: edge_tts
     default_voice: meera
+    fallback_voice: te-IN-MohanNeural
     sarvam_lang: te-IN
     whisperx_lang: te
 
   ta:
     backend: sarvam
+    fallback_backend: edge_tts
     default_voice: meera
+    fallback_voice: ta-IN-ValluvarNeural
     sarvam_lang: ta-IN
     whisperx_lang: ta
 
   hi:
     backend: sarvam
+    fallback_backend: edge_tts
     default_voice: meera
+    fallback_voice: hi-IN-MadhurNeural
     sarvam_lang: hi-IN
     whisperx_lang: hi
 

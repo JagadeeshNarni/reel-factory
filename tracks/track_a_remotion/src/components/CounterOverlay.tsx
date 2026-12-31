@@ -14,10 +14,11 @@ export const CounterOverlay: React.FC<CounterOverlayProps> = ({
   fontFamily,
 }) => {
   const frame = useCurrentFrame();
-  const {fps} = useVideoConfig();
+  const {fps, width, height} = useVideoConfig();
 
   if (!value) return null;
 
+  const isLandscape = width > height;
   const progress = spring({
     frame: Math.max(0, frame - 3),
     fps,
@@ -28,14 +29,14 @@ export const CounterOverlay: React.FC<CounterOverlayProps> = ({
     <div
       style={{
         position: 'absolute',
-        top: 136,
-        right: 140,
-        padding: '12px 24px',
+        top: isLandscape ? 92 : 136,
+        right: isLandscape ? 80 : 140,
+        padding: isLandscape ? '10px 22px' : '12px 24px',
         borderRadius: 18,
-        backgroundColor: 'rgba(15, 23, 42, 0.82)',
+        backgroundColor: 'rgba(15, 23, 42, 0.86)',
         color: palette.caption_highlight,
         fontFamily,
-        fontSize: 26,
+        fontSize: isLandscape ? 24 : 26,
         fontWeight: 700,
         letterSpacing: '0.04em',
         border: `2px solid ${palette.caption_highlight}`,

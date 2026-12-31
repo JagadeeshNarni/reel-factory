@@ -17,15 +17,21 @@ def _npx_executable() -> str:
     return shutil.which("npx.cmd") or shutil.which("npx") or "npx"
 
 
-def _draw_safe_zone_guides(img: Image.Image, label: str, styles_cfg: dict) -> Image.Image:
+def _draw_safe_zone_guides(
+    img: Image.Image,
+    label: str,
+    fmt_cfg: dict,
+    base_w: int,
+    base_h: int,
+) -> Image.Image:
     out = img.convert("RGBA")
     overlay = Image.new("RGBA", out.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
 
     w, h = out.size
-    sx = w / 1080.0
-    sy = h / 1920.0
-    zones = styles_cfg["video"]["safe_zones"]
+    sx = w / float(base_w)
+    sy = h / float(base_h)
+    zones = fmt_cfg["safe_zones"]
 
     subj = zones["subject"]
     draw.rectangle(
@@ -48,7 +54,7 @@ def _draw_safe_zone_guides(img: Image.Image, label: str, styles_cfg: dict) -> Im
         font = ImageFont.truetype("arial.ttf", max(14, int(24 * sy)))
     except Exception:
         font = ImageFont.load_default()
-    draw.text((int(16 * sx), int(16 * sy)), label, fill=(248, 250, 252, 255), font=font)
+    draw.text((int(16 * sx), int(12 * sy)), label, fill=(248, 250, 252, 255), font=font)
 
     return Image.alpha_composite(out, overlay).convert("RGB")
 
@@ -109,8 +115,10 @@ def run_qa_inspection(
                 f"STDOUT:\n{res.stdout[-1500:]}\nSTDERR:\n{res.stderr[-1500:]}"
             )
 
-    # Stitch all available beat stills into a clean contact sheet
-    tile_w, tile_h = 540, 960
+    # Stitch all available beat stills into a format-aware contact sheet
+    formats_cfg = load_yaml("formats.yaml").get("formats", {})
+    fmt_cfg = formats_cfg.get(manifest.format, formats_cfg["short"])
+    tile_w, tile_h = (960, 540) if manifest.format == "youtube" else (540, 960)
     rendered_tiles: list[Image.Image] = []
     for beat in manifest.beats:
         still_path = stills_dir / f"beat_{beat.index:02d}_still.png"
@@ -118,8 +126,10 @@ def run_qa_inspection(
             continue
         img = Image.open(still_path).resize((tile_w, tile_h), Image.Resampling.LANCZOS)
         mid_sec = (beat.start_sec + beat.end_sec) / 2.0
-        lbl = f"B{beat.index:02d} | {mid_sec:.1f}s | {beat.visual_mode} | {beat.render_track}"
-        rendered_tiles.append(_draw_safe_zone_guides(img, lbl, styles_cfg))
+        lbl = f"B{beat.index:02d} ({beat.role}) | {mid_sec:.1f}s | {beat.visual_mode}"
+        rendered_tiles.append(
+            _draw_safe_zone_guides(img, lbl, fmt_cfg, manifest.width, manifest.height)
+        )
 
     if not rendered_tiles:
         raise RuntimeError("No QA stills were generated.")

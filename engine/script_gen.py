@@ -29,35 +29,146 @@ def _sanitize_yt(text: str) -> str:
     return text.replace("<", "").replace(">", "").strip()
 
 
+class DialogueLintError(ValueError):
+    """Raised when narration fails Casual Storyteller dialogue or hook/outro lint checks."""
+
+    def __init__(self, issues: list[str]) -> None:
+        self.issues = issues
+        super().__init__(
+            "Dialogue linter failed with "
+            f"{len(issues)} issue(s):\n" + "\n".join(f"  - {m}" for m in issues)
+        )
+
+
+def resolve_ending_mode(brief: StoryBrief) -> str:
+    if brief.ending_mode != "auto":
+        return brief.ending_mode
+    if brief.part_number and brief.total_parts and brief.part_number < brief.total_parts:
+        return "next_part"
+    return "youtube_cta" if brief.format == "youtube" else "follow"
+
+
+def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
+    """Validate casual spoken dialogue, cold-open hook, no em-dashes, and format/series outro CTA."""
+    cfg = load_yaml("dialogue_style.yaml")
+    lang = brief.language.split("-")[0].lower()
+    banned_phrases = cfg.get("banned_textbook_phrases", {}).get(lang, [])
+    banned_artifacts = cfg.get("banned_caption_artifacts", ["—", "--"])
+    banned_openers = cfg.get("opening_banned_prefixes", {}).get(lang, [])
+    max_avg_words = float(cfg.get("max_avg_sentence_words", 14.0))
+
+    issues: list[str] = []
+    all_sentences: list[str] = []
+
+    for beat in beats:
+        text = beat.narration.strip()
+        lower = text.lower()
+
+        for art in banned_artifacts:
+            if art in text:
+                issues.append(
+                    f"Beat {beat.index}: contains banned caption artifact {art!r}. Replace with natural pause or period."
+                )
+
+        for phrase in banned_phrases:
+            if phrase.lower() in lower:
+                issues.append(
+                    f"Beat {beat.index}: formal/textbook phrase {phrase!r} detected. Rewrite in casual spoken {lang}."
+                )
+
+        # Split sentences on . ! ? … ।
+        sents = [s.strip() for s in re.split(r"[.!?…।]+", text) if s.strip()]
+        all_sentences.extend(sents)
+
+    if all_sentences:
+        avg_words = sum(len(s.split()) for s in all_sentences) / len(all_sentences)
+        if avg_words > max_avg_words:
+            issues.append(
+                f"Average sentence length is {avg_words:.1f} words (max {max_avg_words:.1f}). Break into shorter punchy sentences."
+            )
+
+    # Cold-open Beat 1 check
+    if beats:
+        b1 = beats[0]
+        b1_lower = b1.narration.strip().lower()
+        for opener in banned_openers:
+            if b1_lower.startswith(opener.lower()):
+                issues.append(
+                    f"Beat 1 (hook): starts with banned textbook opener {opener!r}. Use a cold-open curiosity hook instead."
+                )
+        topic_clean = brief.topic.strip().lower()
+        if len(topic_clean) >= 6 and b1_lower.startswith(topic_clean):
+            issues.append(
+                "Beat 1 (hook): opens directly with the bare topic name. Hold the reveal for Beat 2 (reveal_bridge)."
+            )
+
+    # Outro CTA check on final beat
+    if beats:
+        ending = resolve_ending_mode(brief)
+        last_lower = beats[-1].narration.strip().lower()
+        req_map = cfg.get("outro_required_keywords", {}).get(ending, {})
+        keywords = req_map.get(lang) or req_map.get("en", [])
+        if ending == "youtube_cta":
+            # Require at least 2 of like/share/comment/subscribe (or Telugu/Hindi/Tamil equivalents)
+            hits = sum(1 for kw in keywords if kw.lower() in last_lower)
+            if hits < 2:
+                issues.append(
+                    f"Beat {beats[-1].index} (outro_cta): YouTube format requires Like, Share, Comment, and Subscribe CTA."
+                )
+        elif keywords and not any(kw.lower() in last_lower for kw in keywords):
+            issues.append(
+                f"Beat {beats[-1].index} (outro_cta): missing required '{ending}' CTA keyword ({keywords})."
+            )
+
+    return issues
+
+
 def _build_default_beats(brief: StoryBrief) -> list[Beat]:
     is_3d = brief.style in ("explainer_3d", "mythology_3d")
     total = brief.target_duration_sec
+    ending = resolve_ending_mode(brief)
 
-    if total <= 20.0:
-        # 3 crisp 4-5s beats (~12-15s smoke-test pacing)
+    if ending == "youtube_cta":
+        outro_line = (
+            "If you enjoyed this story, hit Like, Share it with a friend, drop your question in the Comments, and Subscribe for more!"
+        )
+        outro_pill = "LIKE · SHARE · SUBSCRIBE"
+    elif ending == "next_part":
+        next_num = (brief.part_number or 1) + 1
+        outro_line = (
+            f"And the wildest twist happens next. Follow right now so you do not miss Part {next_num}!"
+        )
+        outro_pill = f"FOLLOW FOR PART {next_num:02d}"
+    else:
+        outro_line = (
+            "Once you notice this trick, you cannot unsee it. Follow for more stories like this!"
+        )
+        outro_pill = "FOLLOW FOR MORE"
+
+    if total <= 25.0:
         d = round(total / 3.0, 2)
         if brief.mode == "real":
             narrations = [
-                f"{brief.hook}",
-                f"Each layer works together in a steady balance of force, timing, and energy.",
-                f"Understanding this simple principle changes how you see {brief.topic} every day.",
+                "Wait until you see the hidden trick holding all this weight up!",
+                f"We are looking at {brief.topic}. Every single layer shares the load in balance.",
+                outro_line,
             ]
-            pills = ["THE HIDDEN MECHANISM", "HOW IT WORKS", "THE BIG TAKEAWAY"]
-            counters = ["01 / 03", "100% REAL", "KEY INSIGHT"]
+            pills = ["WAIT FOR THIS", "HOW IT WORKS", outro_pill]
+            counters = ["01 / 03", "REAL MECHANIC", brief.series_badge or "FOLLOW"]
         else:
-            sb = brief.story_bible
             narrations = [
-                "Deep inside the silent observatory, a sealed core suddenly wakes with a cyan hum.",
-                "As the outer shell peels away, counter-rotating rings unlock years of stored starlight.",
-                "It was never a power plant at all. It is a beacon answering a signal from home.",
+                "Nobody heard the vault door unlock. Then a bright blue hum shook the floor!",
+                f"Inside the chamber sits {brief.topic}. Outer plates slide open to reveal spinning starlight.",
+                outro_line,
             ]
-            pills = ["ACT I · AWAKENING", "ACT II · CUTAWAY", "ACT III · THE SIGNAL"]
-            counters = ["CORE: 01", "SYNC: 98%", "BEACON LIVE"]
+            pills = ["ACT I", "THE CUTAWAY", outro_pill]
+            counters = ["CORE: 01", "SYNC: 98%", brief.series_badge or "BEACON LIVE"]
 
+        roles = ["hook", "reveal_bridge", "outro_cta"]
         if is_3d:
-            visual_modes = ["orbital_3d", "cutaway_3d", "orbital_3d"]
+            visual_modes = ["orbital_3d", "cutaway_3d", "architecture_3d"]
             cameras = ["orbit_slow", "cutaway_reveal", "push_in"]
-            props = ["reactor_core", "cutaway_shell", "beacon_ring"]
+            props = ["hero_core", "cutaway_shell", "beacon_ring"]
             icons = [None, None, None]
             poses = [None, None, None]
         else:
@@ -78,6 +189,7 @@ def _build_default_beats(brief: StoryBrief) -> list[Beat]:
             beats.append(
                 Beat(
                     index=idx + 1,
+                    role=roles[idx],  # type: ignore[arg-type]
                     start_sec=start,
                     end_sec=end,
                     narration=narrations[idx],
@@ -86,23 +198,40 @@ def _build_default_beats(brief: StoryBrief) -> list[Beat]:
                     on_screen_pill=pills[idx],
                     counter_overlay=counters[idx],
                     sfx_cue="whoosh" if idx == 1 else "chime",
-                    scene_description=(
-                        f"{brief.style} beat {idx + 1} for '{brief.title}': {narrations[idx]}"
-                    ),
+                    scene_description=f"{brief.style} beat {idx + 1}: {narrations[idx]}",
                     prop_name=props[idx],
+                    ref_query=brief.topic if is_3d and idx == 0 else None,
                     puppet_pose=poses[idx],
                     svg_icon=icons[idx],
                 )
             )
         return beats
 
-    # Full 45-60s reel (150-230 words across 10 beats, 4.5-6s each)
-    num_beats = max(6, min(12, round(total / 5.0)))
+    # Longer Short (55-85s) or YouTube (2-6 min)
+    num_beats = max(6, min(12, round(total / 7.5)))
     d = round(total / num_beats, 2)
     beats = []
+    cam_cycle = ["orbit_slow", "cutaway_reveal", "push_in", "pan_left"]
     for idx in range(num_beats):
         start = round(idx * d, 2)
         end = round(total if idx == num_beats - 1 else (idx + 1) * d, 2)
+        if idx == 0:
+            role = "hook"
+            line = "Hold on. You have probably walked past this mystery without noticing a single clue!"
+            pill = "THE MYSTERY"
+        elif idx == 1:
+            role = "reveal_bridge"
+            line = f"This is the real story behind {brief.topic}. Let us break down how it actually happened."
+            pill = "THE REVEAL"
+        elif idx == num_beats - 1:
+            role = "outro_cta"
+            line = outro_line
+            pill = outro_pill
+        else:
+            role = "body"
+            line = f"Watch what happens in step {idx}. Each piece locks together and changes the whole picture."
+            pill = f"STEP {idx:02d}"
+
         v_mode = (
             ("cutaway_3d" if idx % 2 == 1 else "orbital_3d")
             if is_3d
@@ -111,18 +240,18 @@ def _build_default_beats(brief: StoryBrief) -> list[Beat]:
         beats.append(
             Beat(
                 index=idx + 1,
+                role=role,  # type: ignore[arg-type]
                 start_sec=start,
                 end_sec=end,
-                narration=(
-                    f"Step {idx + 1} of {brief.title}: observe how each part connects cleanly "
-                    "to build momentum toward the final reveal without wasted motion."
-                ),
+                narration=line,
                 visual_mode=v_mode,
-                camera_hint="cutaway_reveal" if "cutaway" in v_mode else "orbit_slow",
-                on_screen_pill=f"PART {idx + 1:02d}",
+                camera_hint=cam_cycle[idx % len(cam_cycle)],
+                on_screen_pill=pill,
                 counter_overlay=f"{idx + 1:02d} / {num_beats:02d}",
                 sfx_cue="whoosh",
                 scene_description=f"Beat {idx + 1} visual for {brief.title}",
+                prop_name=f"prop_{idx + 1:02d}" if is_3d else None,
+                ref_query=brief.topic if is_3d and idx == 0 else None,
                 svg_icon="gears" if not is_3d else None,
             )
         )
@@ -252,6 +381,7 @@ def generate_script(
     episode_id: str,
     beats_json_path: str | None = None,
     social_json_path: str | None = None,
+    skip_lint: bool = False,
 ) -> EpisodeSpec:
     """Generate scripts/<id>_script.md, scripts/<id>_beats.json, and scripts/<id>_social.json."""
     brief = load_story_brief(episode_id)
@@ -263,6 +393,11 @@ def generate_script(
         beats = [Beat.model_validate(b) for b in raw_beats]
     else:
         beats = _build_default_beats(brief)
+
+    if not skip_lint:
+        issues = lint_dialogue(beats, brief)
+        if issues:
+            raise DialogueLintError(issues)
 
     narration = " ".join(b.narration.strip() for b in beats)
 

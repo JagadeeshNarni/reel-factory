@@ -26,6 +26,18 @@ def twitter_weighted_length(text: str) -> int:
     return weight
 
 
+VideoFormat = Literal["short", "youtube"]
+EndingMode = Literal["auto", "follow", "next_part", "youtube_cta"]
+BeatRole = Literal["hook", "reveal_bridge", "body", "outro_cta"]
+SeriesApprovalStatus = Literal[
+    "planned",
+    "part1_awaiting_confirmation",
+    "part1_rework_requested",
+    "approved_for_remaining",
+    "completed",
+]
+
+
 class StoryBible(BaseModel):
     protagonist: str
     setting: str
@@ -41,10 +53,16 @@ class StoryBrief(BaseModel):
     mode: Literal["real", "fiction"]
     style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
     language: str = "en"
+    format: VideoFormat = "short"
+    ending_mode: EndingMode = "auto"
+    series_id: str | None = None
+    part_number: int | None = None
+    total_parts: int | None = None
+    series_badge: str | None = None
     title: str
     hook: str
     premise: str
-    target_duration_sec: float = Field(default=15.0, ge=8.0, le=90.0)
+    target_duration_sec: float = Field(default=60.0, ge=8.0, le=600.0)
     source_notes: list[str] = Field(default_factory=list)
     story_bible: StoryBible | None = None
     spatial_cues: list[str] = Field(default_factory=list)
@@ -63,6 +81,7 @@ class StoryBrief(BaseModel):
 
 class Beat(BaseModel):
     index: int = Field(ge=1)
+    role: BeatRole = "body"
     start_sec: float = Field(ge=0.0)
     end_sec: float = Field(gt=0.0)
     narration: str = Field(min_length=1)
@@ -73,6 +92,7 @@ class Beat(BaseModel):
     sfx_cue: str | None = None
     scene_description: str = ""
     prop_name: str | None = None
+    ref_query: str | None = None
     palette_override: dict[str, str] | None = None
     puppet_pose: dict[str, Any] | None = None
     svg_icon: str | None = None
@@ -242,6 +262,22 @@ class EpisodeSpec(BaseModel):
     beats: list[Beat] = Field(min_length=1)
     social: SocialUploadPackage
 
+    @model_validator(mode="after")
+    def _validate_beat_roles(self) -> "EpisodeSpec":
+        if self.beats[0].role != "hook":
+            raise ValueError(
+                f"Beat 1 must have role='hook' (cold-open hook), got {self.beats[0].role!r}."
+            )
+        if len(self.beats) >= 3 and self.beats[1].role != "reveal_bridge":
+            raise ValueError(
+                f"Beat 2 must have role='reveal_bridge', got {self.beats[1].role!r}."
+            )
+        if self.beats[-1].role != "outro_cta":
+            raise ValueError(
+                f"Final beat ({self.beats[-1].index}) must have role='outro_cta', got {self.beats[-1].role!r}."
+            )
+        return self
+
 
 class EpisodeManifest(BaseModel):
     episode_id: str
@@ -249,6 +285,12 @@ class EpisodeManifest(BaseModel):
     story_mode: Literal["real", "fiction"]
     style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
     language: str = "en"
+    format: VideoFormat = "short"
+    ending_mode: EndingMode = "follow"
+    series_id: str | None = None
+    part_number: int | None = None
+    total_parts: int | None = None
+    series_badge: str | None = None
     fps: int = 30
     width: int = 1080
     height: int = 1920
@@ -268,5 +310,69 @@ class EpisodeManifest(BaseModel):
     assets_used: list[str] = Field(default_factory=list)
     qa_status: Literal["pending", "passed", "needs_fix"] = "pending"
     created_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+
+class RefPhotoItem(BaseModel):
+    subject: str
+    prop_name: str
+    local_path: str
+    source_url: str
+    attribution: str
+    dominant_palette: list[str] = Field(default_factory=list)
+    width: int = 0
+    height: int = 0
+
+
+class RefsManifest(BaseModel):
+    episode_id: str
+    series_id: str | None = None
+    refs: list[RefPhotoItem] = Field(default_factory=list)
+    created_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+
+class SeriesPart(BaseModel):
+    part_number: int = Field(ge=1)
+    episode_id: str
+    title: str
+    story_arc_summary: str
+    opening_callback: str | None = None
+    ending_mode: Literal["follow", "next_part", "youtube_cta"]
+    cliffhanger_hook: str | None = None
+    status: Literal["pending", "rendered", "approved"] = "pending"
+
+
+class SeriesContinuity(BaseModel):
+    style_preset: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    palette: dict[str, str] = Field(default_factory=dict)
+    badge_format: str = "PART {part:02d} / {total:02d}"
+    voice: str = "am_adam"
+    bgm_asset: str | None = None
+    shared_refs_dir: str
+    shared_assets_dir: str
+    hero_glb_paths: dict[str, str] = Field(default_factory=dict)
+
+
+class SeriesManifest(BaseModel):
+    series_id: str
+    series_title: str
+    topic: str
+    story_mode: Literal["real", "fiction"]
+    format: VideoFormat = "short"
+    language: str = "en"
+    track: Literal["auto", "2d", "3d", "hybrid"] = "auto"
+    style_preset: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    voice: str = "am_adam"
+    total_parts: int = Field(ge=1, le=5)
+    approval_status: SeriesApprovalStatus = "planned"
+    locked_continuity: SeriesContinuity
+    parts: list[SeriesPart] = Field(min_length=1)
+    created_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+    updated_at: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )

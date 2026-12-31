@@ -39,6 +39,12 @@ def _write_srt(tokens: list[CaptionToken], srt_path: Path, words_per_cue: int = 
     srt_path.write_text("\n".join(lines), encoding="utf-8")
 
 
+def _sanitize_caption_text(text: str) -> str:
+    """Remove stray em-dashes and double hyphens so captions read cleanly word-by-word."""
+    cleaned = text.replace("—", " ").replace("--", " ").replace("–", " ")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _proportional_fallback(episode_id: str) -> list[CaptionToken]:
     """Distribute words proportionally across each beat's actual audio span."""
     beats = load_beats(episode_id)
@@ -46,7 +52,7 @@ def _proportional_fallback(episode_id: str) -> list[CaptionToken]:
     first_token = True
 
     for beat in beats:
-        words = re.findall(r"\S+", beat.narration)
+        words = re.findall(r"\S+", _sanitize_caption_text(beat.narration))
         if not words:
             continue
         span_ms = max(300, int((beat.end_sec - beat.start_sec - 0.12) * 1000))
@@ -92,38 +98,57 @@ def _load_audio_16k_mono(audio_path: Path):
     return data
 
 
-def _run_whisperx(audio_path: Path, language: str) -> list[CaptionToken]:
-    """Run WhisperX with compute_type=int8, explicit language, and automatic CPU fallback."""
+def _run_whisperx(
+    audio_path: Path,
+    language: str,
+    episode_id: str,
+) -> list[CaptionToken]:
+    """Run WhisperX with compute_type=int8, explicit language, and automatic CPU fallback.
+
+    For non-English languages (e.g. Telugu/Tamil/Hindi), runs forced alignment directly
+    against ground-truth beat narration so Whisper never drifts into the wrong script.
+    """
     import torch
     import whisperx
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     compute_type = "int8"
+    audio = _load_audio_16k_mono(audio_path)
 
-    try:
-        model = whisperx.load_model(
-            "base",
-            device=device,
-            compute_type=compute_type,
-            language=language,
-        )
-    except Exception as exc:
-        if device != "cpu":
-            print(f"[align] CUDA load failed ({exc}); falling back to CPU int8.")
-            device = "cpu"
+    if language != "en":
+        beats = load_beats(episode_id)
+        aligned_segments: list[dict[str, Any]] = [
+            {
+                "text": b.narration.strip(),
+                "start": float(b.start_sec),
+                "end": float(b.end_sec),
+            }
+            for b in beats
+            if b.narration.strip()
+        ]
+    else:
+        try:
             model = whisperx.load_model(
                 "base",
-                device="cpu",
-                compute_type="int8",
+                device=device,
+                compute_type=compute_type,
                 language=language,
             )
-        else:
-            raise
+        except Exception as exc:
+            if device != "cpu":
+                print(f"[align] CUDA load failed ({exc}); falling back to CPU int8.")
+                device = "cpu"
+                model = whisperx.load_model(
+                    "base",
+                    device="cpu",
+                    compute_type="int8",
+                    language=language,
+                )
+            else:
+                raise
+        result: dict[str, Any] = model.transcribe(audio, batch_size=4, language=language)
+        aligned_segments = result.get("segments", [])
 
-    audio = _load_audio_16k_mono(audio_path)
-    result: dict[str, Any] = model.transcribe(audio, batch_size=4, language=language)
-
-    aligned_segments = result.get("segments", [])
     try:
         align_model, metadata = whisperx.load_align_model(
             language_code=language, device=device
@@ -149,7 +174,7 @@ def _run_whisperx(audio_path: Path, language: str) -> list[CaptionToken]:
     for seg in aligned_segments:
         words = seg.get("words") or []
         for w in words:
-            word_text = str(w.get("word", "")).strip()
+            word_text = _sanitize_caption_text(str(w.get("word", "")))
             if not word_text:
                 continue
             start_s = w.get("start")
@@ -192,7 +217,7 @@ def align_episode(episode_id: str, force_proportional: bool = False) -> list[Cap
 
     if not force_proportional:
         try:
-            tokens = _run_whisperx(audio_path, wx_lang)
+            tokens = _run_whisperx(audio_path, wx_lang, episode_id)
             if tokens:
                 method = "whisperx"
         except Exception as exc:

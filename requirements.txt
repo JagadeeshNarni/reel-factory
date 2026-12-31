@@ -1,6 +1,7 @@
 kokoro-onnx
 soundfile
 whisperx
+edge-tts
 pyyaml
 pillow
 requests

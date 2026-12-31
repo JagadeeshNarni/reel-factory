@@ -13,6 +13,7 @@ import {CounterOverlay} from '../components/CounterOverlay';
 import {FeltFilter} from '../components/FeltFilter';
 import {PuppetRig} from '../components/PuppetRig';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
+import {SeriesBadge} from '../components/SeriesBadge';
 import {SvgLayer} from '../components/SvgLayer';
 import {TitlePill} from '../components/TitlePill';
 import {getFontStack} from '../fonts';
@@ -25,7 +26,8 @@ export const Beat2DStage: React.FC<{
   fonts: {display: string; body: string};
 }> = ({beat, manifest, palette, fonts}) => {
   const frame = useCurrentFrame();
-  const {durationInFrames} = useVideoConfig();
+  const {durationInFrames, width, height} = useVideoConfig();
+  const isLandscape = width > height;
 
   const camScale =
     beat.camera_hint === 'push_in'
@@ -50,20 +52,21 @@ export const Beat2DStage: React.FC<{
         overflow: 'hidden',
       }}
     >
-      {/* Subtle decorative layered backdrop inside safe zone */}
+      {/* Responsive subject stage inside format-specific safe zone */}
       <div
         style={{
           position: 'absolute',
-          left: 80,
-          top: 230,
-          width: 860,
-          height: 1120,
+          left: isLandscape ? 160 : 80,
+          top: isLandscape ? 170 : 230,
+          width: isLandscape ? 1600 : 860,
+          height: isLandscape ? 670 : 1120,
           borderRadius: 48,
           backgroundColor: 'rgba(255, 255, 255, 0.22)',
           border: `3px solid ${palette.secondary}33`,
           transform: `translateX(${camPanX}px) scale(${camScale})`,
           display: 'flex',
-          flexDirection: 'column',
+          flexDirection: isLandscape ? 'row' : 'column',
+          gap: isLandscape ? 56 : 0,
           alignItems: 'center',
           justifyContent: 'center',
           padding: 48,
@@ -86,11 +89,11 @@ export const Beat2DStage: React.FC<{
 
         <div
           style={{
-            marginTop: 34,
-            maxWidth: 720,
-            textAlign: 'center',
+            marginTop: isLandscape ? 0 : 34,
+            maxWidth: isLandscape ? 680 : 720,
+            textAlign: isLandscape ? 'left' : 'center',
             fontFamily: fonts.display,
-            fontSize: 38,
+            fontSize: isLandscape ? 42 : 38,
             fontWeight: 700,
             color: palette.text,
             lineHeight: 1.25,
@@ -136,6 +139,7 @@ export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({manifest, captions}) =>
         <Audio src={staticFile(`active_episode/${manifest.audio_file}`)} />
       )}
 
+      <SeriesBadge badge={manifest.series_badge} palette={manifest.palette} fontFamily={fonts.display} />
       <CaptionBar captions={captions} palette={manifest.palette} fontFamily={fonts.body} />
       <SafeZoneDebug enabled={manifest.debug_safe_zones} />
     </AbsoluteFill>

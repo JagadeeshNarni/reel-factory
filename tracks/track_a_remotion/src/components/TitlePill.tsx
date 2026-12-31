@@ -10,10 +10,11 @@ interface TitlePillProps {
 
 export const TitlePill: React.FC<TitlePillProps> = ({text, palette, fontFamily}) => {
   const frame = useCurrentFrame();
-  const {fps} = useVideoConfig();
+  const {fps, width, height} = useVideoConfig();
 
   if (!text) return null;
 
+  const isLandscape = width > height;
   const progress = spring({
     frame,
     fps,
@@ -24,15 +25,15 @@ export const TitlePill: React.FC<TitlePillProps> = ({text, palette, fontFamily})
     <div
       style={{
         position: 'absolute',
-        top: 136,
+        top: isLandscape ? 92 : 136,
         left: 80,
-        maxWidth: 600,
-        padding: '14px 28px',
+        maxWidth: isLandscape ? 900 : 600,
+        padding: isLandscape ? '12px 26px' : '14px 28px',
         borderRadius: 999,
         backgroundColor: palette.pill_bg,
         color: palette.pill_text,
         fontFamily,
-        fontSize: 28,
+        fontSize: isLandscape ? 26 : 28,
         fontWeight: 700,
         letterSpacing: '0.06em',
         textTransform: 'uppercase',

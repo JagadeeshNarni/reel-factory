@@ -1,0 +1,73 @@
+# Casual Spoken Storyteller Dialogue Rules & Linter Configuration
+voice_persona: "Casual Storyteller"
+max_avg_sentence_words: 14.0
+banned_caption_artifacts:
+  - "—"
+  - "--"
+
+opening_banned_prefixes:
+  en:
+    - "today we are going to"
+    - "today we will talk about"
+    - "in this video we will"
+    - "welcome back to"
+    - "historically,"
+  te:
+    - "ఈరోజు మనం"
+    - "ఈ వీడియోలో మనం"
+    - "చారిత్రకంగా"
+  hi:
+    - "आज हम बात करेंगे"
+    - "इस वीडियो में हम"
+  ta:
+    - "இன்று நாம் பார்க்கப்போகிறோம்"
+
+banned_textbook_phrases:
+  te:
+    - "సజీవ నగర ప్రణాళిక"
+    - "ప్రణాళిక"
+    - "అవతరించిందని సంప్రదాయం చెబుతుంది"
+    - "రూపుదిద్దుకుంది"
+    - "వలయాకార ప్రాకారాలు"
+    - "వలయాకార ప్రాకారాలతో"
+    - "ఏకశిలా"
+    - "సందర్శించారా"
+    - "అరుదైన శిఖరం"
+    - "మరియు"
+    - "చారిత్రకంగా"
+    - "అత్యంత ఎత్తైనది"
+  en:
+    - "delve into"
+    - "testament to"
+    - "architectural marvel"
+    - "moreover"
+    - "furthermore"
+    - "in conclusion"
+    - "today we are going to explore"
+    - "have you ever visited"
+  hi:
+    - "इसके अलावा"
+    - "निष्कर्ष के तौर पर"
+    - "स्थापत्य चमत्कार"
+    - "आज हम जानेंगे"
+  ta:
+    - "மேலும்"
+    - "முடிவாக"
+    - "கட்டிடக்கலை அதிசயம்"
+
+outro_required_keywords:
+  follow:
+    en: ["follow", "stay tuned"]
+    te: ["ఫాలో", "follow"]
+    hi: ["फॉलो", "follow"]
+    ta: ["ஃபாலோ", "follow"]
+  next_part:
+    en: ["part", "next", "follow"]
+    te: ["పార్ట్", "నెక్స్ట్", "ఫాలో", "part", "next"]
+    hi: ["पार्ट", "अगले", "फॉलो", "part"]
+    ta: ["பார்ட்", "அடுத்த", "ஃபாலோ", "part"]
+  youtube_cta:
+    en: ["like", "share", "comment", "subscribe"]
+    te: ["లైక్", "షేర్", "కామెంట్", "సబ్‌స్క్రైబ్", "సబ్స్క్రైబ్", "like", "subscribe"]
+    hi: ["लाइक", "शेयर", "कमेंट", "सब्सक्राइब", "like", "subscribe"]
+    ta: ["லைக்", "ஷேர்", "கமெண்ட்", "சப்ஸ்கிரைப்", "like", "subscribe"]

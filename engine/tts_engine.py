@@ -133,6 +133,29 @@ def _synth_sarvam(
     out_wav.write_bytes(base64.b64decode(audio_b64))
 
 
+@register_provider("edge_tts")
+def _synth_edge_tts(
+    text: str,
+    out_wav: Path,
+    voice: str,
+    language: str,
+    voices_cfg: dict[str, Any],
+) -> None:
+    import asyncio
+    import edge_tts
+
+    tmp_mp3 = out_wav.with_suffix(".mp3")
+
+    async def _run() -> None:
+        comm = edge_tts.Communicate(text=text, voice=voice, rate="+4%")
+        await comm.save(str(tmp_mp3))
+
+    asyncio.run(_run())
+    ffmpeg = resolve_ffmpeg()
+    run_cmd([ffmpeg, "-y", "-i", str(tmp_mp3), "-ar", "24000", "-ac", "1", str(out_wav)])
+    tmp_mp3.unlink(missing_ok=True)
+
+
 @register_provider("external_cmd")
 def _synth_external_cmd(
     text: str,

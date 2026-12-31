@@ -1,0 +1,32 @@
+# Pluggable Image-to-3D Hero Asset Generator Backends
+default_backend: local_drop
+
+backends:
+  local_or_kaggle_api:
+    description: "HTTP endpoint for self-hosted / Kaggle GPU Hunyuan3D-2 or 3D Forge worker"
+    env_url: "KAGGLE_3D_API_URL"
+    env_key: "KAGGLE_3D_API_KEY"
+    timeout_sec: 300
+
+  tripo_api:
+    description: "Tripo3D cloud Image-to-3D API"
+    api_url: "https://api.tripo3d.ai/v2/openapi"
+    env_key: "TRIPO_API_KEY"
+    timeout_sec: 240
+
+  meshy_api:
+    description: "Meshy cloud Image-to-3D API"
+    api_url: "https://api.meshy.ai/v2/image-to-3d"
+    env_key: "MESHY_API_KEY"
+    timeout_sec: 240
+
+  local_drop:
+    description: "Auto-detect manually placed .glb/.gltf files in workspace/<id>/assets/ or assets/3d/hero_props/"
+    search_dirs:
+      - "workspace/{episode_id}/assets"
+      - "assets/3d/hero_props"
+
+proxy_policy:
+  allow_textured_proxy_when_unconfigured: true
+  ban_bare_primitives: true
+  require_ref_palette_extraction: true

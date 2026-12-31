@@ -15,13 +15,18 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
   fontFamily,
 }) => {
   const frame = useCurrentFrame();
-  const {fps} = useVideoConfig();
+  const {fps, width, height} = useVideoConfig();
+  const isLandscape = width > height;
   const currentTimeMs = (frame / fps) * 1000;
 
   const pages = useMemo(() => {
     if (!captions || captions.length === 0) return [];
+    const cleaned = captions.map((c) => ({
+      ...c,
+      text: c.text.replace(/—|--/g, ' '),
+    }));
     const {pages: generated} = createTikTokStyleCaptions({
-      captions,
+      captions: cleaned,
       combineTokensWithinMilliseconds: 1350,
     });
     return generated;
@@ -41,10 +46,10 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
     <div
       style={{
         position: 'absolute',
-        top: 1390,
-        left: 90,
-        width: 840,
-        minHeight: 170,
+        top: isLandscape ? 865 : 1385,
+        left: isLandscape ? 260 : 90,
+        width: isLandscape ? 1400 : 840,
+        minHeight: isLandscape ? 130 : 175,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -55,11 +60,11 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
         style={{
           maxWidth: '100%',
           boxSizing: 'border-box',
-          backgroundColor: 'rgba(10, 14, 24, 0.86)',
-          padding: '16px 26px',
+          backgroundColor: 'rgba(8, 12, 22, 0.90)',
+          padding: isLandscape ? '14px 30px' : '18px 28px',
           borderRadius: 24,
-          border: `2px solid rgba(255, 255, 255, 0.14)`,
-          boxShadow: '0 14px 36px rgba(0, 0, 0, 0.42)',
+          border: `2px solid rgba(255, 255, 255, 0.22)`,
+          boxShadow: '0 14px 38px rgba(0, 0, 0, 0.55)',
           display: 'flex',
           flexWrap: 'wrap',
           justifyContent: 'center',
@@ -76,10 +81,11 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
               style={{
                 whiteSpace: 'pre',
                 fontFamily,
-                fontSize: 42,
+                fontSize: isLandscape ? 44 : 46,
                 fontWeight: 700,
-                color: isActive ? palette.caption_highlight : '#F8FAFC',
-                textShadow: '0 3px 10px rgba(0, 0, 0, 0.65)',
+                color: isActive ? palette.caption_highlight : '#FFFFFF',
+                WebkitTextStroke: '1px rgba(0, 0, 0, 0.65)',
+                textShadow: '0 4px 12px rgba(0, 0, 0, 0.85)',
               }}
             >
               {token.text}

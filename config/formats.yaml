@@ -1,0 +1,50 @@
+# Dual-format video contracts (short 9:16 vertical vs youtube 16:9 landscape)
+formats:
+  short:
+    name: "Short-Form Vertical (Reels / Shorts)"
+    aspect_ratio: "9:16"
+    width: 1080
+    height: 1920
+    fps: 30
+    target_duration_min_sec: 55
+    target_duration_max_sec: 85
+    default_duration_sec: 60
+    default_ending: follow
+    camera_lens_mm: 42.0
+    opening_rule: >
+      Beat 01 (0-5s, role=hook) MUST be a cold-open curiosity hook without naming the bare topic
+      or dumping textbook facts/stats. Reveal the topic smoothly in Beat 02 (role=reveal_bridge).
+    ending_rule: >
+      Final beat (role=outro_cta): standalone or final part ends with a punchy Follow CTA;
+      non-final parts of a series automatically end with a Part N+1 cliffhanger + Follow CTA.
+    safe_zones:
+      subject: { x_min: 80, x_max: 940, y_min: 220, y_max: 1460 }
+      captions: { x_min: 90, x_max: 930, y_min: 1380, y_max: 1580 }
+      hud: { x_min: 80, x_max: 940, y_min: 110, y_max: 240 }
+      series_badge: { x: 80, y: 74 }
+
+  youtube:
+    name: "Long-Form YouTube Landscape (16:9)"
+    aspect_ratio: "16:9"
+    width: 1920
+    height: 1080
+    fps: 30
+    target_duration_min_sec: 120
+    target_duration_max_sec: 360
+    default_duration_sec: 180
+    default_ending: youtube_cta
+    camera_lens_mm: 35.0
+    opening_rule: >
+      Beat 01 (0-15s, role=hook) MUST open with a strong cold-open story hook or intrigue without
+      saying 'Today we will talk about...' or textbook definitions; bridge into the topic in Beat 02.
+    ending_rule: >
+      Final beat (role=outro_cta): mandatory YouTube CTA including Like, Share, Comment question,
+      and Subscribe (plus Part N+1 teaser for non-final series parts), with 16:9 end-screen card clearance.
+    safe_zones:
+      subject: { x_min: 140, x_max: 1780, y_min: 120, y_max: 860 }
+      captions: { x_min: 260, x_max: 1660, y_min: 860, y_max: 1015 }
+      hud: { x_min: 80, x_max: 1840, y_min: 48, y_max: 130 }
+      series_badge: { x: 80, y: 42 }
+      end_screen_cards:
+        left: { x_min: 120, x_max: 680, y_min: 300, y_max: 640 }
+        right: { x_min: 1240, x_max: 1800, y_min: 300, y_max: 640 }

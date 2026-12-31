@@ -12,6 +12,7 @@ import {CaptionBar} from '../components/CaptionBar';
 import {CounterOverlay} from '../components/CounterOverlay';
 import {FeltFilter} from '../components/FeltFilter';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
+import {SeriesBadge} from '../components/SeriesBadge';
 import {TitlePill} from '../components/TitlePill';
 import {getFontStack} from '../fonts';
 import {ActiveEpisodeProps, EpisodePalette} from '../types';
@@ -108,6 +109,7 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
         <Audio src={staticFile(`active_episode/${manifest.audio_file}`)} />
       )}
 
+      <SeriesBadge badge={manifest.series_badge} palette={manifest.palette} fontFamily={fonts.display} />
       <CaptionBar captions={captions} palette={manifest.palette} fontFamily={fonts.body} />
       <SafeZoneDebug enabled={manifest.debug_safe_zones} />
     </AbsoluteFill>
