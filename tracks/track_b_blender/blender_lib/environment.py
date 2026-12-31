@@ -247,8 +247,11 @@ def setup_environment(
     sun_data.color = _hex_to_rgb01(str(r3d.get("sun_color_hex", "#F5F2EB")))
     sun_data.angle = math.radians(2.8)
     sun_obj = bpy.data.objects.new("EnvSun", sun_data)
-    elev = float(r3d.get("sun_elevation_deg", 32.0))
-    azim = float(r3d.get("sun_azimuth_deg", 135.0))
-    sun_obj.rotation_euler = (math.radians(90.0 - elev), math.radians(12.0), math.radians(azim))
+    # Enforce 35-65 deg side raking sun azimuth so buildings show sunlit vs shadow sides
+    elev = float(r3d.get("sun_elevation_deg", 30.0))
+    azim = float(r3d.get("sun_azimuth_deg", 52.0))
+    if abs(azim) < 25.0 or abs(azim - 180.0) < 25.0:
+        azim = 52.0
+    sun_obj.rotation_euler = (math.radians(90.0 - elev), math.radians(10.0), math.radians(azim))
     scene.collection.objects.link(sun_obj)
     return ground

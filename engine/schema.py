@@ -44,6 +44,9 @@ class ArtPaletteSpec(BaseModel):
     accent: str
     background_dark: str
     background_light: str
+    dominant_60: str | None = None
+    secondary_30: str | None = None
+    accent_10: str | None = None
     environment_tones: list[str] = Field(default_factory=list)
     character_tones: list[str] = Field(default_factory=list)
     hero_structure_tones: list[str] = Field(default_factory=list)

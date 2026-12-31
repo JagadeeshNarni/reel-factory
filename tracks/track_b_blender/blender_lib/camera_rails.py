@@ -59,48 +59,54 @@ def setup_camera_rail(
             y = -math.cos(angle) * radius
             z = 70.0 - t * 50.0
         elif camera_hint in ("eye_level_dolly", "over_shoulder"):
-            # Intimate cinematic eye-level orbit around focal characters / hearth / props
-            angle = math.radians((-24.0 if camera_hint == "eye_level_dolly" else 34.0) + angle_offset_deg + t * 44.0)
-            radius = (6.4 - t * 1.1) * dist_scale
+            # Intimate cinematic 3/4 eye-level dolly framing focal characters / street / props
+            angle = math.radians((-22.0 if camera_hint == "eye_level_dolly" else 30.0) + angle_offset_deg + t * 24.0)
+            radius = (8.8 - t * 1.4) * dist_scale
             x = target_location[0] + math.sin(angle) * radius
             y = target_location[1] - math.cos(angle) * radius
-            z = 2.15 - t * 0.20
+            z = 2.4 - t * 0.25
+        elif camera_hint in ("street_alley", "alley_hero"):
+            # Cinematic 3/4 street-level view down the urban alley showing flanking facades, lamps, wet road & characters
+            x = -2.2 + t * 1.4
+            y = -11.5 + t * 3.0
+            z = 2.6 + t * 0.3
         elif camera_hint in ("hero_low_angle", "low_angle_hero"):
-            angle = math.radians(-14.0 + angle_offset_deg + t * 28.0)
-            radius = 48.0 * dist_scale
+            # BAN dead-center 0 deg mugshot: true 20-32 deg 3/4 heroic angle revealing two building faces & raking shadows
+            angle = math.radians(20.0 + angle_offset_deg + t * 14.0)
+            radius = 44.0 * dist_scale
             x = math.sin(angle) * radius
             y = -math.cos(angle) * radius
-            z = 3.0 + t * 2.2
+            z = 4.2 + t * 2.0
         elif camera_hint == "aerial_city_reveal":
-            angle = math.radians(-26.0 + angle_offset_deg + t * 52.0)
-            radius = (74.0 - t * 18.0) * dist_scale
+            angle = math.radians(24.0 + angle_offset_deg + t * 32.0)
+            radius = (72.0 - t * 16.0) * dist_scale
             x = math.sin(angle) * radius
             y = -math.cos(angle) * radius
-            z = 46.0 - t * 12.0
+            z = 44.0 - t * 12.0
         elif camera_hint in ("orbital_slow", "orbit_slow"):
-            angle = math.radians(-28.0 + angle_offset_deg + t * 56.0)
-            radius = 52.0 * dist_scale
-            x = math.sin(angle) * radius
-            y = -math.cos(angle) * radius
-            z = 16.0 + math.sin(t * math.pi) * 4.0
-        elif camera_hint in ("cutaway_focus", "cutaway_reveal"):
-            angle = math.radians(-22.0 + angle_offset_deg + t * 44.0)
-            radius = (56.0 - t * 10.0) * dist_scale
-            x = math.sin(angle) * radius
-            y = -math.cos(angle) * radius
-            z = 18.0 + t * 5.0
-        elif camera_hint == "push_in":
-            angle = math.radians(angle_offset_deg)
-            radius = (58.0 - t * 16.0) * dist_scale
-            x = math.sin(angle) * radius
-            y = -math.cos(angle) * radius
-            z = 14.0 - t * 4.0
-        else:
-            angle = math.radians(-15.0 + angle_offset_deg + t * 30.0)
+            angle = math.radians(18.0 + angle_offset_deg + t * 34.0)
             radius = 48.0 * dist_scale
             x = math.sin(angle) * radius
             y = -math.cos(angle) * radius
-            z = 12.0
+            z = 14.0 + math.sin(t * math.pi) * 3.5
+        elif camera_hint in ("cutaway_focus", "cutaway_reveal"):
+            angle = math.radians(22.0 + angle_offset_deg + t * 28.0)
+            radius = (52.0 - t * 10.0) * dist_scale
+            x = math.sin(angle) * radius
+            y = -math.cos(angle) * radius
+            z = 16.0 + t * 4.5
+        elif camera_hint == "push_in":
+            angle = math.radians(22.0 + angle_offset_deg)
+            radius = (54.0 - t * 14.0) * dist_scale
+            x = math.sin(angle) * radius
+            y = -math.cos(angle) * radius
+            z = 12.0 - t * 3.0
+        else:
+            angle = math.radians(24.0 + angle_offset_deg + t * 16.0)
+            radius = 46.0 * dist_scale
+            x = math.sin(angle) * radius
+            y = -math.cos(angle) * radius
+            z = 10.0
 
         cam.location = (x, y, z)
         cam.keyframe_insert(data_path="location", frame=frame)

@@ -15,6 +15,11 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
 5. **Missing Story Props / Top-Down Layout Map:** FAIL if requested props/held items (`props.py`) are missing, or if real-world layout beats lack draped satellite `ground_ortho.png` + OSM layout (`osm_layout.py`) or `MapRouteScene.tsx`.
 6. **Subtitles & Output Contract:** Crisp bottom subtitles inside safe zone (`>= 4.5:1` WCAG AA contrast), zero em-dashes, exact target script, and `packager.py` outputs **strictly `output/<id>.mp4` + `output/<id>.txt` ONLY** (zero `.md` file).
 7. **0.5-Second Subject Visibility & Clarity (v4.1):** Can a viewer on a phone screen immediately distinguish EVERY human, costume/prop, and focal structure within 0.5 seconds? Do subjects clearly separate in brightness/color from the wall, ground, foliage, or sky behind them? FAIL QA if any beat fails `analyze_frame_visibility` (too dark/crushed, washed out, or muddy/low contrast), adjust rim/fill lighting, palette contrast, or camera distance, and re-verify.
+8. **v4.2 Cinema Harmony & Staging Rejection Rules:**
+   - **FAIL** if adjacent panels/tiles on one structure have random unrelated patchwork ("bathroom-tile") colors instead of cohesive 60-30-10 harmony.
+   - **FAIL** if there is a visible hard horizon cut-off gap/black band or an empty featureless floor slab (must have foreground/midground/background dressing).
+   - **FAIL** if a hero shot is a flat 0° dead-center mugshot elevation with no side shadows or depth layers (must use 15°–30° 3/4 off-axis angle + raking key light).
+   - **FAIL** if a night/firelit scene shows zero warm light spill on adjacent characters/ground.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.

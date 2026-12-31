@@ -1,4 +1,4 @@
-"""100% Topic-Agnostic Parametric Structure & Landmark Builder (1 BU = 1m)."""
+"""v4.2 Topic-Agnostic Beveled Architectural Archetypes & Environment Dressing (1 BU = 1m)."""
 
 from __future__ import annotations
 
@@ -18,74 +18,113 @@ def _box(bm: bmesh.types.BMesh, size: tuple[float, float, float], loc: tuple[flo
     )
 
 
+def _add_bevel(obj: bpy.types.Object, width: float = 0.05, segments: int = 2) -> None:
+    mod = obj.modifiers.new(name="Bevel", type="BEVEL")
+    mod.width = width
+    mod.segments = segments
+    mod.limit_method = "ANGLE"
+    mod.angle_limit = math.radians(32.0)
+
+
+def _make_60_30_10(palette: list[str] | None, art_direction: dict | None = None) -> tuple[str, str, str]:
+    pal = (art_direction or {}).get("palette") or {}
+    dom = pal.get("dominant_60") or (palette[0] if palette else None) or "#B8976A"
+    sec = pal.get("secondary_30") or (palette[1] if palette and len(palette) > 1 else None) or "#6B4F37"
+    acc = pal.get("accent_10") or pal.get("accent") or "#E2AE4A"
+    return dom, sec, acc
+
+
 def build_parametric_landmark(
     location: tuple[float, float, float] = (0.0, 0.0, 0.0),
-    target_height_m: float = 34.0,
+    target_height_m: float = 30.0,
     palette: list[str] | None = None,
     prefix: str = "HeroLandmark",
+    art_direction: dict | None = None,
 ) -> list[bpy.types.Object]:
-    """Build a multi-tiered architectural landmark driven purely by target_height_m and palette.
-    Works for civic towers, monuments, plazas, or sci-fi/historical focal structures when no .glb is provided.
-    """
-    s = target_height_m / 34.0
-    cols = palette or ["#8C7B6B", "#C45B3E", "#2C5E7A", "#D4A24C", "#DDD3C0"]
-    while len(cols) < 4:
-        cols.append("#9A8E80")
+    """Cohesive 60-30-10 beveled monumental architecture (ZERO random bathroom tiles,
+    real recessed archway with steps & warm interior bounce light)."""
+    s = target_height_m / 30.0
+    dom_60, sec_30, acc_10 = _make_60_30_10(palette, art_direction)
 
-    base_mat = materials.make_weathered_stone(f"{prefix}_Base", "#5A534C", "#2E2A26", bump_strength=0.35, scale=4.0)
-    recess_mat = materials.make_weathered_stone(f"{prefix}_Recess", "#24211E", "#12100E", bump_strength=0.25, scale=6.0)
-    trim_mat = materials.make_polished_gold(f"{prefix}_Accent")
-    tier_mats = [
-        materials.make_plaster_wall(f"{prefix}_Tier{i}", col, variation_seed=i)
-        for i, col in enumerate(cols[:4])
-    ]
+    mat_dom = materials.make_plaster_wall(f"{prefix}_Dom60", dom_60, variation_seed=0)
+    mat_dom_alt = materials.make_plaster_wall(f"{prefix}_Dom60Alt", dom_60, variation_seed=2)
+    mat_sec = materials.make_weathered_stone(
+        f"{prefix}_Sec30", sec_30, materials._vary_hex(sec_30, 5),
+        bump_strength=0.30, scale=6.0, roughness_base=0.76, ao_distance=1.4, ao_strength=0.62,
+    )
+    mat_wood = materials.make_aged_wood(f"{prefix}_DoorWood")
+    mat_glow = materials.make_warm_interior_glow(f"{prefix}_InteriorGlow", "#E89B48", strength=2.8)
+    mat_acc = materials.make_polished_gold(f"{prefix}_Accent10")
 
-    bm_base = bmesh.new()
-    bm_recess = bmesh.new()
-    bm_trim = bmesh.new()
-    bm_tiers = [bmesh.new() for _ in tier_mats]
+    bm_dom = bmesh.new()
+    bm_alt = bmesh.new()
+    bm_sec = bmesh.new()
+    bm_door = bmesh.new()
+    bm_glow = bmesh.new()
+    bm_acc = bmesh.new()
 
-    # 1. Ground-level stone colonnade base (9m tall, 20m wide, 14m deep) with recessed central portal
-    _box(bm_base, (21.0 * s, 14.5 * s, 1.2 * s), (0.0, 0.0, 0.6 * s))
-    for sx in (-6.8 * s, 6.8 * s):
-        _box(bm_base, (6.4 * s, 12.6 * s, 7.4 * s), (sx, 0.0, 4.9 * s))
-        for px in (-2.2 * s, 0.0, 2.2 * s):
-            _box(bm_base, (0.75 * s, 1.0 * s, 7.0 * s), (sx + px, -6.5 * s, 4.9 * s))
-    _box(bm_recess, (7.0 * s, 11.8 * s, 6.8 * s), (0.0, 0.2 * s, 4.6 * s))
-    _box(bm_base, (22.0 * s, 15.2 * s, 1.2 * s), (0.0, 0.0, 9.2 * s))
+    # 1. Stepped plinth & wide approach stairs (breaks flat ground slab contact)
+    _box(bm_sec, (23.0 * s, 16.0 * s, 0.9 * s), (0.0, 0.0, 0.45 * s))
+    _box(bm_sec, (21.6 * s, 14.8 * s, 0.7 * s), (0.0, 0.0, 1.25 * s))
+    for st in range(4):
+        _box(bm_sec, (7.6 * s - st * 0.4 * s, 1.2 * s, 0.35 * s), (0.0, -8.8 * s + st * 0.65 * s, 0.18 * s + st * 0.35 * s))
 
-    # 2. 6 stepped architectural stories with varied facade bays & shadow alcoves
-    z_cursor = 9.8 * s
-    for t in range(6):
-        frac = t / 6.0
-        w = 18.8 * s * (1.0 - frac * 0.52)
-        d = 11.8 * s * (1.0 - frac * 0.50)
-        th = (3.4 - frac * 0.5) * s
+    # 2. Ground colonnade walls (60% dominant stone) + deep recessed framed archway
+    z0 = 1.6 * s
+    for sx in (-6.6 * s, 6.6 * s):
+        _box(bm_dom, (6.6 * s, 12.6 * s, 7.6 * s), (sx, 0.0, z0 + 3.8 * s))
+        # Engaged pilasters catching raking shadows
+        for px in (-2.4 * s, 0.0, 2.4 * s):
+            _box(bm_sec, (0.85 * s, 0.9 * s, 7.4 * s), (sx + px, -6.5 * s, z0 + 3.7 * s))
+            _box(bm_sec, (1.15 * s, 1.15 * s, 0.45 * s), (sx + px, -6.5 * s, z0 + 7.25 * s))
+            _box(bm_sec, (1.15 * s, 1.15 * s, 0.45 * s), (sx + px, -6.5 * s, z0 + 0.22 * s))
 
-        _box(bm_base, (w * 0.94, d * 0.92, th), (0.0, 0.0, z_cursor + th * 0.5))
-        _box(bm_recess, (w * 0.22, d * 0.98, th * 0.76), (0.0, 0.0, z_cursor + th * 0.48))
+    # Portal frame + lintel + recessed wood doors + warm interior light bounce (NO dead black slab)
+    _box(bm_dom, (7.2 * s, 4.2 * s, 7.6 * s), (0.0, 4.2 * s, z0 + 3.8 * s))
+    _box(bm_sec, (7.4 * s, 1.1 * s, 1.2 * s), (0.0, -6.2 * s, z0 + 7.0 * s))
+    _box(bm_door, (4.8 * s, 0.5 * s, 5.4 * s), (0.0, 1.6 * s, z0 + 2.7 * s))
+    _box(bm_glow, (3.2 * s, 0.2 * s, 4.2 * s), (0.0, 1.2 * s, z0 + 2.3 * s))
 
-        for b_idx, cx in enumerate((-0.44, -0.22, 0.22, 0.44)):
-            bm_t = bm_tiers[(t + b_idx) % len(bm_tiers)]
-            for cy_sign in (-1.0, 1.0):
-                px = cx * w
-                py = cy_sign * (d * 0.48)
-                pw = w * 0.16
-                _box(bm_t, (pw, 1.0 * s, th * 0.84), (px, py, z_cursor + th * 0.48))
+    # Deep overhanging cornice molding
+    _box(bm_sec, (21.6 * s, 14.6 * s, 0.85 * s), (0.0, 0.0, z0 + 7.95 * s))
+    _box(bm_dom_alt := bm_alt, (20.4 * s, 13.6 * s, 0.5 * s), (0.0, 0.0, z0 + 8.6 * s))
 
-        _box(bm_base, (w * 1.04, d * 1.05, 0.36 * s), (0.0, 0.0, z_cursor + th + 0.18 * s))
-        z_cursor += th + 0.36 * s
+    # 3. Cohesive 5 stepped architectural stories (subtle value variation ONLY, carved niches & cornices)
+    z_cursor = z0 + 8.85 * s
+    for t in range(5):
+        frac = t / 5.0
+        w = 17.8 * s * (1.0 - frac * 0.48)
+        d = 11.4 * s * (1.0 - frac * 0.46)
+        th = (3.3 - frac * 0.35) * s
+        body_bm = bm_dom if t % 2 == 0 else bm_dom_alt
 
-    # 3. Crown dome / vault + finial spire
-    top_r = 2.6 * s
+        # Main cohesive masonry tier
+        _box(body_bm, (w, d, th), (0.0, 0.0, z_cursor + th * 0.5))
+        # Subtle recessed pilasters & molded framing ribs along front/back/sides
+        for cx in (-0.38, -0.14, 0.14, 0.38):
+            for cy_s in (-1.0, 1.0):
+                _box(bm_sec, (w * 0.06, 0.55 * s, th * 0.92), (cx * w, cy_s * (d * 0.50 + 0.2 * s), z_cursor + th * 0.48))
+        for cy in (-0.30, 0.30):
+            for cx_s in (-1.0, 1.0):
+                _box(bm_sec, (0.55 * s, d * 0.08, th * 0.92), (cx_s * (w * 0.50 + 0.2 * s), cy * d, z_cursor + th * 0.48))
+        # Central subtle recessed window niche with warm faint glow
+        _box(bm_glow, (w * 0.11, d * 1.02, th * 0.42), (0.0, 0.0, z_cursor + th * 0.46))
+        _box(bm_sec, (w * 0.15, d * 1.05, 0.28 * s), (0.0, 0.0, z_cursor + th * 0.72))
+
+        # Overhanging cornice ledge casting real AO/shadow line
+        _box(bm_sec, (w * 1.07, d * 1.08, 0.42 * s), (0.0, 0.0, z_cursor + th + 0.21 * s))
+        z_cursor += th + 0.42 * s
+
+    # 4. Hammered brass/gold crown dome + spire finial (10% accent ONLY)
+    top_r = 2.4 * s
     bmesh.ops.create_uvsphere(
-        bm_trim, u_segments=20, v_segments=12, radius=top_r,
-        matrix=Matrix.Translation((0.0, 0.0, z_cursor + top_r * 0.55)) @ Matrix.Diagonal((1.4, 0.9, 0.75, 1.0))
+        bm_acc, u_segments=24, v_segments=14, radius=top_r,
+        matrix=Matrix.Translation((0.0, 0.0, z_cursor + top_r * 0.45)) @ Matrix.Diagonal((1.45, 0.95, 0.72, 1.0)),
     )
     bmesh.ops.create_cone(
-        bm_trim, cap_ends=True, cap_tris=False, segments=14,
-        radius1=0.35 * s, radius2=0.05 * s, depth=2.2 * s,
-        matrix=Matrix.Translation((0.0, 0.0, z_cursor + top_r * 1.55))
+        bm_acc, cap_ends=True, cap_tris=False, segments=16,
+        radius1=0.34 * s, radius2=0.05 * s, depth=2.3 * s,
+        matrix=Matrix.Translation((0.0, 0.0, z_cursor + top_r * 1.48)),
     )
 
     root = bpy.data.objects.new(prefix, None)
@@ -93,22 +132,154 @@ def build_parametric_landmark(
     bpy.context.scene.collection.objects.link(root)
 
     objs: list[bpy.types.Object] = [root]
-    for name_s, bm, mat, sm in (
-        ("Base", bm_base, base_mat, False),
-        ("Recess", bm_recess, recess_mat, False),
-        ("Crown", bm_trim, trim_mat, True),
+    for label, bm, mat, sm, bev in (
+        ("Dom60", bm_dom, mat_dom, False, 0.06),
+        ("Dom60Alt", bm_dom_alt, mat_dom_alt, False, 0.05),
+        ("Sec30", bm_sec, mat_sec, False, 0.05),
+        ("DoorWood", bm_door, mat_wood, False, 0.03),
+        ("InteriorGlow", bm_glow, mat_glow, False, 0.0),
+        ("Accent10", bm_acc, mat_acc, True, 0.0),
     ):
-        o = safe_bpy.link_bmesh_object(f"{prefix}_{name_s}", bm, material=mat, smooth=sm)
+        if len(bm.verts) == 0:
+            bm.free()
+            continue
+        o = safe_bpy.link_bmesh_object(f"{prefix}_{label}", bm, material=mat, smooth=sm)
+        if bev > 0.0:
+            _add_bevel(o, width=bev * s, segments=2)
         o.parent = root
         objs.append(o)
-    for idx, (bm_t, mat_t) in enumerate(zip(bm_tiers, tier_mats)):
-        if len(bm_t.verts) > 0:
-            o = safe_bpy.link_bmesh_object(f"{prefix}_Bay{idx}", bm_t, material=mat_t, smooth=False)
-            o.parent = root
-            objs.append(o)
-        else:
-            bm_t.free()
     return objs
+
+
+def build_urban_street_alley(
+    location: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    prefix: str = "UrbanStreet",
+    art_direction: dict | None = None,
+    wet_road: bool = True,
+) -> list[bpy.types.Object]:
+    """Build a multi-height urban street/alley with sidewalks, recessed lit windows,
+    balconies, pipes, glowing signs, and streetlamps casting real practical spill light."""
+    dom_60, sec_30, acc_10 = _make_60_30_10(None, art_direction)
+    mat_wall_a = materials.make_weathered_stone(f"{prefix}_WallA", dom_60, materials._vary_hex(dom_60, 4), bump_strength=0.24, scale=7.0, roughness_base=0.74, texture_keyword="brick")
+    mat_wall_b = materials.make_weathered_stone(f"{prefix}_WallB", sec_30, materials._vary_hex(sec_30, 3), bump_strength=0.26, scale=8.0, roughness_base=0.78, texture_keyword="stone")
+    mat_road = materials.make_asphalt(f"{prefix}_WetRoad", wet=wet_road)
+    mat_metal = materials.make_brushed_metal(f"{prefix}_Metal", "#4E5661", roughness=0.34)
+    mat_warm_win = materials.make_warm_interior_glow(f"{prefix}_WarmWin", "#F2A852", strength=4.2)
+    mat_cool_sign = materials.make_warm_interior_glow(f"{prefix}_SignCool", "#42C6E8", strength=5.5)
+    mat_acc_sign = materials.make_warm_interior_glow(f"{prefix}_SignAcc", acc_10, strength=5.8)
+
+    bm_a, bm_b, bm_road, bm_met, bm_ww, bm_sc, bm_sa = (bmesh.new() for _ in range(7))
+
+    # Wet asphalt roadway + raised curbs/sidewalks
+    _box(bm_road, (14.0, 56.0, 0.12), (0.0, 6.0, 0.06))
+    for sx in (-8.5, 8.5):
+        _box(bm_b, (4.2, 56.0, 0.30), (sx, 6.0, 0.15))
+
+    # Multi-height street facades flanking both sides of the alley
+    building_specs = [
+        (-13.8, -6.0, 8.4, 11.0, 14.0, 0),
+        (-14.2, 6.0, 9.0, 12.0, 21.0, 1),
+        (-13.5, 19.0, 8.0, 13.0, 16.5, 0),
+        (13.8, -5.0, 8.4, 11.0, 17.5, 1),
+        (14.0, 7.5, 9.0, 12.5, 13.5, 0),
+        (13.6, 20.5, 8.2, 12.0, 22.5, 1),
+    ]
+    for bx, by, bw, bd, bh, side in building_specs:
+        target_bm = bm_a if side == 0 else bm_b
+        _box(target_bm, (bw, bd, bh), (bx, by, bh * 0.5))
+        # Rooftop parapet & cornice
+        _box(bm_b, (bw + 0.4, bd + 0.4, 0.6), (bx, by, bh + 0.3))
+        face_x = bx + (bw * 0.5 if bx < 0 else -bw * 0.5)
+        sign_dir = 1.0 if bx < 0 else -1.0
+
+        # Recessed lit windows & balcony ledges
+        rows = int(bh // 3.4)
+        for r in range(1, rows):
+            wz = r * 3.2 + 0.4
+            for wy in (by - 3.2, by, by + 3.2):
+                win_bm = bm_ww if (r + int(wy)) % 3 != 0 else bm_sc
+                _box(win_bm, (0.18, 1.3, 1.5), (face_x + sign_dir * 0.08, wy, wz))
+                _box(bm_met, (0.45, 1.65, 0.16), (face_x + sign_dir * 0.22, wy, wz - 0.8))
+
+        # Projecting glowing signboard on lower facade
+        if abs(by) < 12.0:
+            sb_bm = bm_sa if bx < 0 else bm_sc
+            _box(sb_bm, (0.28, 1.6, 4.2), (face_x + sign_dir * 1.1, by - 1.5, 5.8))
+            _box(bm_met, (1.2, 0.25, 0.25), (face_x + sign_dir * 0.55, by - 1.5, 7.6))
+            _box(bm_met, (1.2, 0.25, 0.25), (face_x + sign_dir * 0.55, by - 1.5, 4.0))
+
+    # Distant focal tower closing the alley horizon (no empty cut-off)
+    _box(bm_a, (18.0, 12.0, 28.0), (0.0, 32.0, 14.0))
+    _box(bm_sc, (1.8, 0.4, 8.5), (-3.0, 25.8, 18.0))
+    _box(bm_sa, (1.8, 0.4, 6.5), (3.4, 25.8, 14.5))
+
+    # Streetlamps along the curbs with real warm Point lights spilling onto wet road & characters
+    lamp_positions = [(-6.6, -2.5), (6.6, 3.0), (-6.6, 11.5), (6.6, 17.5)]
+    root = bpy.data.objects.new(prefix, None)
+    root.location = location
+    bpy.context.scene.collection.objects.link(root)
+
+    for idx, (lx, ly) in enumerate(lamp_positions):
+        arm_dir = 1.0 if lx < 0 else -1.0
+        _box(bm_met, (0.22, 0.22, 5.4), (lx, ly, 2.7))
+        _box(bm_met, (1.6, 0.20, 0.18), (lx + arm_dir * 0.7, ly, 5.3))
+        _box(bm_ww, (0.55, 0.35, 0.22), (lx + arm_dir * 1.3, ly, 5.12))
+
+        ld = bpy.data.lights.new(f"{prefix}_LampLight_{idx}", type="POINT")
+        ld.energy = 1400.0 if idx < 2 else 950.0
+        ld.color = (1.0, 0.72, 0.38) if idx % 2 == 0 else (0.42, 0.85, 1.0)
+        ld.shadow_soft_size = 0.6
+        lo = bpy.data.objects.new(f"{prefix}_LampLight_{idx}", ld)
+        lo.location = (lx + arm_dir * 1.3, ly, 4.6)
+        bpy.context.scene.collection.objects.link(lo)
+        lo.parent = root
+
+    objs: list[bpy.types.Object] = [root]
+    for label, bm, mat, bev in (
+        ("WallA", bm_a, mat_wall_a, 0.05),
+        ("WallB", bm_b, mat_wall_b, 0.05),
+        ("Road", bm_road, mat_road, 0.0),
+        ("Metal", bm_met, mat_metal, 0.02),
+        ("WarmWin", bm_ww, mat_warm_win, 0.0),
+        ("SignCool", bm_sc, mat_cool_sign, 0.0),
+        ("SignAcc", bm_sa, mat_acc_sign, 0.0),
+    ):
+        if len(bm.verts) == 0:
+            bm.free()
+            continue
+        o = safe_bpy.link_bmesh_object(f"{prefix}_{label}", bm, material=mat, smooth=False)
+        if bev > 0.0:
+            _add_bevel(o, width=bev, segments=2)
+        o.parent = root
+        objs.append(o)
+    return objs
+
+
+def build_background_dressing(
+    art_direction: dict | None = None,
+    prefix: str = "EnvDressing",
+    is_urban: bool = False,
+) -> list[bpy.types.Object]:
+    """Add low-poly distant buildings & soft rolling backdrop blocks so the horizon never looks bare."""
+    dom_60, sec_30, _ = _make_60_30_10(None, art_direction)
+    mat_bg = materials.make_weathered_stone(f"{prefix}_BG", materials._vary_hex(dom_60, 2), sec_30, bump_strength=0.18, scale=4.0, texture_keyword="stone")
+    bm = bmesh.new()
+    if is_urban:
+        for bx, by, bw, bd, bh in [
+            (-36, 48, 16, 14, 34), (-14, 54, 18, 16, 42), (16, 52, 20, 14, 38), (38, 46, 16, 16, 29),
+        ]:
+            _box(bm, (bw, bd, bh), (bx, by, bh * 0.5))
+    else:
+        # Secondary plaza buildings flanking midground/background + low perimeter wall
+        for bx, by, bw, bd, bh in [
+            (-26, 8, 11, 9, 7.2), (-29, 22, 14, 11, 8.8), (27, 10, 12, 10, 7.6), (30, 24, 13, 12, 9.2),
+            (-16, 36, 15, 11, 8.4), (16, 38, 16, 12, 9.6),
+        ]:
+            _box(bm, (bw, bd, bh), (bx, by, bh * 0.5))
+            _box(bm, (bw + 0.8, bd + 0.8, 0.5), (bx, by, bh + 0.25))
+    o = safe_bpy.link_bmesh_object(f"{prefix}_Skyline", bm, material=mat_bg, smooth=False)
+    _add_bevel(o, width=0.06, segments=1)
+    return [o]
 
 
 def build_interior_room(
@@ -119,17 +290,15 @@ def build_interior_room(
     prefix: str = "InteriorHall",
 ) -> list[bpy.types.Object]:
     """Build a generic stone/wood interior hall with corner columns & hearth backdrop for indoor scenes."""
-    wall_mat = materials.make_weathered_stone(f"{prefix}_Wall", "#5E554B", "#2F2A24", bump_strength=0.35, scale=5.0)
+    wall_mat = materials.make_weathered_stone(f"{prefix}_Wall", "#6B5E50", "#383028", bump_strength=0.30, scale=5.0)
     wood_mat = materials.make_aged_wood(f"{prefix}_Beam")
 
     bm_w = bmesh.new()
     bm_b = bmesh.new()
     hw, hd = width_m * 0.5, depth_m * 0.5
-    # Back and side walls (front open for camera)
     _box(bm_w, (width_m, 0.4, height_m), (0.0, hd, height_m * 0.5))
     _box(bm_w, (0.4, depth_m, height_m), (-hw, 0.0, height_m * 0.5))
     _box(bm_w, (0.4, depth_m, height_m), (hw, 0.0, height_m * 0.5))
-    # Corner stone pillars & overhead timber beams
     for sx in (-hw + 0.8, hw - 0.8):
         for sy in (-hd + 1.2, hd - 0.8):
             _box(bm_w, (0.55, 0.55, height_m), (sx, sy, height_m * 0.5))
@@ -140,7 +309,9 @@ def build_interior_room(
     root.location = location
     bpy.context.scene.collection.objects.link(root)
     w_obj = safe_bpy.link_bmesh_object(f"{prefix}_Walls", bm_w, material=wall_mat, smooth=False)
+    _add_bevel(w_obj, width=0.04, segments=2)
     w_obj.parent = root
     b_obj = safe_bpy.link_bmesh_object(f"{prefix}_Beams", bm_b, material=wood_mat, smooth=False)
+    _add_bevel(b_obj, width=0.03, segments=2)
     b_obj.parent = root
     return [root, w_obj, b_obj]

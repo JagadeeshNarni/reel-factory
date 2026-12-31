@@ -338,20 +338,31 @@ def _build_default_beat_scene(
             subject_target=(0.0, 0.0, 1.5 if is_indoor else 8.0),
         )
 
+    env_type_l = env_type.lower()
+    is_urban = any(k in env_type_l for k in ("street", "alley", "urban", "cyber", "neon"))
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:
         if is_indoor:
             structures.build_interior_room(location=(0.0, 0.0, 0.0))
+        elif is_urban:
+            structures.build_urban_street_alley(
+                location=(0.0, 0.0, 0.0),
+                art_direction=art_dir,
+                wet_road=True,
+            )
+            structures.build_background_dressing(art_direction=art_dir, is_urban=True)
         elif beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") in ("cutaway_reveal", "cutaway_focus"):
             cutaway.build_cutaway_assembly(palette, frame_start, frame_end)
-        elif sc.get("map_spec") or "plaza" in env_type or "city" in env_type or "landmark" in env_type:
-            hero_h = float(sc.get("hero_height_m") or 34.0)
+        elif sc.get("map_spec") or "plaza" in env_type_l or "city" in env_type_l or "landmark" in env_type_l:
+            hero_h = float(sc.get("hero_height_m") or 30.0)
             bld_pal = sc.get("building_palette") or r3d.get("building_palette") or None
             structures.build_parametric_landmark(
                 location=(0.0, 0.0, 0.0),
                 target_height_m=hero_h,
                 palette=bld_pal,
+                art_direction=art_dir,
             )
+            structures.build_background_dressing(art_direction=art_dir, is_urban=False)
         else:
             primitives.build_orbital_hero(
                 palette, frame_start, frame_end, beat_index=int(beat.get("index", 1))
@@ -364,6 +375,9 @@ def _build_default_beat_scene(
         cam_target = (0.0, 0.0, 1.15)
         if cam_hint not in ("eye_level_dolly", "over_shoulder"):
             cam_hint = "eye_level_dolly"
+    elif is_urban:
+        cam_target = (0.0, 6.0, 3.2)
+        cam_hint = "street_alley"
     elif cam_hint in ("top_down_layout", "drone_descend"):
         cam_target = (0.0, -4.0, 8.0)
     else:

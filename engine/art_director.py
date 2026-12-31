@@ -204,12 +204,21 @@ def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]
         try:
             with Image.open(img_path) as im:
                 rgb = im.convert("RGB").resize((120, 120))
+                # Exclude sky/cloud band (top 25% of frame) so buildings never inherit pale sky blues/whites
+                rgb = rgb.crop((0, 30, 120, 120))
                 quant = rgb.quantize(colors=max_colors, method=Image.Quantize.MEDIANCUT)
                 pal = quant.getpalette() or []
                 for weight, idx in quant.getcolors(maxcolors=256) or []:
                     base = idx * 3
                     if base + 2 < len(pal):
-                        c = (pal[base], pal[base + 1], pal[base + 2])
+                        r, g, b = pal[base], pal[base + 1], pal[base + 2]
+                        h, s, v = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+                        # Skip pale low-saturation sky/cloud whites and crushed near-black shadows
+                        if (v > 0.86 and s < 0.22) or v < 0.08:
+                            continue
+                        if 0.52 <= h <= 0.68 and s < 0.35 and v > 0.65:
+                            continue
+                        c = (r, g, b)
                         counts[c] = counts.get(c, 0) + weight
         except Exception:
             continue
@@ -391,32 +400,72 @@ def _derive_topic_hue_and_mood(text_blob: str) -> dict[str, Any]:
         transition = "crossfade"
         treatment = "clean contemporary visual storytelling with balanced topic-seeded palette and readable motion graphics"
 
-    primary = _hsv_to_hex(base_hue, 0.72 if is_scifi else 0.56, 0.88 if is_night else 0.68)
-    secondary = _hsv_to_hex(sec_hue, 0.68 if is_scifi else 0.48, 0.85 if is_night else 0.56)
-    accent = _hsv_to_hex(accent_hue, 0.82 if is_scifi else 0.62, 0.95)
-    vfx_accent = _hsv_to_hex(0.05 if not is_scifi else 0.51, 0.88, 0.96)
+    # Strict 60-30-10 Cinematic Color Harmony (NEVER random unrelated patchwork hues!)
+    if is_scifi and is_night:
+        dom_60 = _hsv_to_hex(0.61, 0.22, 0.26)   # deep slate concrete/steel
+        sec_30 = _hsv_to_hex(0.58, 0.28, 0.18)   # dark wet asphalt / trim
+        acc_10 = _hsv_to_hex(0.08, 0.86, 0.96)   # warm amber/orange practicals (or cyan sign accent)
+        env_tones = [
+            _hsv_to_hex(0.60, 0.20, 0.24),
+            _hsv_to_hex(0.60, 0.18, 0.29),
+            _hsv_to_hex(0.59, 0.22, 0.19),
+            _hsv_to_hex(0.61, 0.16, 0.14),
+            _hsv_to_hex(0.57, 0.24, 0.27),
+        ]
+        building_palette = [
+            _hsv_to_hex(0.61, 0.22, 0.28),
+            _hsv_to_hex(0.60, 0.19, 0.25),
+            _hsv_to_hex(0.62, 0.20, 0.31),
+            _hsv_to_hex(0.59, 0.24, 0.22),
+            _hsv_to_hex(0.61, 0.17, 0.26),
+        ]
+    elif is_warm and not is_night:
+        dom_60 = _hsv_to_hex(0.09, 0.34, 0.72)   # warm sandstone / ochre
+        sec_30 = _hsv_to_hex(0.07, 0.42, 0.46)   # deep terracotta / umber trim & plinth
+        acc_10 = _hsv_to_hex(0.11, 0.78, 0.92)   # warm brass / gold finial accent
+        env_tones = [
+            _hsv_to_hex(0.09, 0.28, 0.62),
+            _hsv_to_hex(0.09, 0.26, 0.67),
+            _hsv_to_hex(0.08, 0.34, 0.50),
+            _hsv_to_hex(0.08, 0.36, 0.40),
+            _hsv_to_hex(0.10, 0.24, 0.69),
+        ]
+        building_palette = [
+            _hsv_to_hex(0.09, 0.34, 0.74),
+            _hsv_to_hex(0.09, 0.32, 0.70),
+            _hsv_to_hex(0.08, 0.36, 0.66),
+            _hsv_to_hex(0.10, 0.30, 0.76),
+            _hsv_to_hex(0.08, 0.38, 0.54),
+        ]
+    else:
+        dom_60 = _hsv_to_hex(base_hue, 0.22, 0.28 if is_night else 0.66)
+        sec_30 = _hsv_to_hex((base_hue + 0.04) % 1.0, 0.26, 0.20 if is_night else 0.46)
+        acc_10 = _hsv_to_hex(accent_hue, 0.76, 0.92)
+        env_tones = [
+            _hsv_to_hex(base_hue, 0.20, 0.24 if is_night else 0.60),
+            _hsv_to_hex(base_hue, 0.18, 0.29 if is_night else 0.65),
+            _hsv_to_hex((base_hue + 0.03) % 1.0, 0.22, 0.19 if is_night else 0.52),
+            _hsv_to_hex(base_hue, 0.16, 0.15 if is_night else 0.42),
+            _hsv_to_hex(base_hue, 0.20, 0.27 if is_night else 0.68),
+        ]
+        building_palette = [
+            _hsv_to_hex(base_hue, 0.20, 0.28 if is_night else 0.68),
+            _hsv_to_hex(base_hue, 0.18, 0.25 if is_night else 0.64),
+            _hsv_to_hex((base_hue + 0.02) % 1.0, 0.22, 0.31 if is_night else 0.72),
+            _hsv_to_hex((base_hue - 0.02) % 1.0, 0.24, 0.22 if is_night else 0.56),
+        ]
 
-    env_tones = [
-        _hsv_to_hex(base_hue, 0.22, 0.24 if is_night else 0.62),
-        _hsv_to_hex((base_hue + 0.04) % 1.0, 0.18, 0.30 if is_night else 0.70),
-        _hsv_to_hex((sec_hue - 0.04) % 1.0, 0.24, 0.20 if is_night else 0.54),
-        _hsv_to_hex(base_hue, 0.16, 0.16 if is_night else 0.44),
-        _hsv_to_hex(accent_hue, 0.20, 0.32 if is_night else 0.76),
-    ]
+    primary = dom_60
+    secondary = sec_30
+    accent = acc_10
+    vfx_accent = _hsv_to_hex(0.06, 0.88, 0.98)
+
     char_tones = [
-        _hsv_to_hex(base_hue, 0.58, 0.62 if is_night else 0.52),
-        _hsv_to_hex(sec_hue, 0.52, 0.58 if is_night else 0.48),
-        _hsv_to_hex((base_hue + 0.22) % 1.0, 0.46, 0.50),
-        _hsv_to_hex((accent_hue + 0.08) % 1.0, 0.38, 0.68),
-        _hsv_to_hex(base_hue, 0.14, 0.28),
-    ]
-    building_palette = [
-        _hsv_to_hex(base_hue, 0.18, 0.22 if is_night else 0.74),
-        _hsv_to_hex((base_hue + 0.03) % 1.0, 0.22, 0.26 if is_night else 0.66),
-        _hsv_to_hex((base_hue - 0.03) % 1.0, 0.14, 0.18 if is_night else 0.80),
-        _hsv_to_hex(sec_hue, 0.24, 0.20 if is_night else 0.58),
-        _hsv_to_hex(base_hue, 0.12, 0.15 if is_night else 0.52),
-        _hsv_to_hex((accent_hue + 0.02) % 1.0, 0.28, 0.28 if is_night else 0.68),
+        _hsv_to_hex(0.02, 0.62, 0.60),   # muted terracotta / crimson
+        _hsv_to_hex(0.56, 0.46, 0.54),   # muted indigo / slate blue
+        _hsv_to_hex(0.11, 0.52, 0.72),   # warm ochre / linen
+        _hsv_to_hex(0.36, 0.34, 0.46),   # olive / sage
+        _hsv_to_hex(0.08, 0.24, 0.80),   # cream / raw cotton
     ]
 
     return {
@@ -425,6 +474,9 @@ def _derive_topic_hue_and_mood(text_blob: str) -> dict[str, Any]:
         "primary": primary,
         "secondary": secondary,
         "accent": accent,
+        "dominant_60": dom_60,
+        "secondary_30": sec_30,
+        "accent_10": acc_10,
         "bg_dark": bg_dark,
         "bg_light": bg_light,
         "env_tones": env_tones,
@@ -519,6 +571,9 @@ def generate_art_direction(
                 primary=primary,
                 secondary=secondary,
                 accent=accent,
+                dominant_60=derived["dominant_60"],
+                secondary_30=derived["secondary_30"],
+                accent_10=derived["accent_10"],
                 background_dark=derived["bg_dark"],
                 background_light=derived["bg_light"],
                 environment_tones=env_tones,
