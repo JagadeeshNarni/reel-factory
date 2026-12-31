@@ -11,6 +11,7 @@ import {
 import {CaptionBar} from '../components/CaptionBar';
 import {CounterOverlay} from '../components/CounterOverlay';
 import {FeltFilter} from '../components/FeltFilter';
+import {MapRouteScene} from '../components/MapRouteScene';
 import {PuppetRig} from '../components/PuppetRig';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
 import {SeriesBadge} from '../components/SeriesBadge';
@@ -44,6 +45,20 @@ export const Beat2DStage: React.FC<{
       : 0;
 
   const isPuppet = beat.visual_mode === 'puppet_2d';
+  const routeSpec =
+    beat.scene_cast?.map_spec?.mode === 'route_2d'
+      ? beat.scene_cast.map_spec
+      : null;
+
+  if (routeSpec) {
+    return (
+      <AbsoluteFill>
+        <MapRouteScene mapSpec={routeSpec} palette={palette} fontFamily={fonts.display} />
+        <TitlePill text={beat.on_screen_pill} palette={palette} fontFamily={fonts.display} />
+        <CounterOverlay value={beat.counter_overlay} palette={palette} fontFamily={fonts.display} />
+      </AbsoluteFill>
+    );
+  }
 
   return (
     <AbsoluteFill

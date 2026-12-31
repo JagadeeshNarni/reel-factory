@@ -79,6 +79,43 @@ class StoryBrief(BaseModel):
         return self
 
 
+class HumanCastItem(BaseModel):
+    role: str
+    pose: str = "standing"
+    count: int = Field(default=1, ge=1, le=30)
+
+
+class RouteWaypoint(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    x: float = 0.0
+    y: float = 0.0
+    era_label: str | None = None
+
+
+class MapSpec(BaseModel):
+    mode: Literal["osm_3d", "route_2d"] = "osm_3d"
+    place_name: str | None = None
+    lat: float | None = None
+    lon: float | None = None
+    radius_m: int = Field(default=500, ge=100, le=2000)
+    osm_layout_file: str | None = None
+    basemap_image: str | None = None
+    route_title: str | None = None
+    waypoints: list[RouteWaypoint] = Field(default_factory=list)
+
+
+class SceneCast(BaseModel):
+    environment_type: str = "temple_city"
+    hdri_preset: Literal["golden_hour", "clear_daylight", "mountain_dusk", "night_stars"] = "golden_hour"
+    humans: list[HumanCastItem] = Field(default_factory=list)
+    animals: list[str] = Field(default_factory=list)
+    foliage: list[str] = Field(default_factory=list)
+    vfx: list[str] = Field(default_factory=list)
+    map_spec: MapSpec | None = None
+
+
 class Beat(BaseModel):
     index: int = Field(ge=1)
     role: BeatRole = "body"
@@ -93,6 +130,7 @@ class Beat(BaseModel):
     scene_description: str = ""
     prop_name: str | None = None
     ref_query: str | None = None
+    scene_cast: SceneCast | None = None
     palette_override: dict[str, str] | None = None
     puppet_pose: dict[str, Any] | None = None
     svg_icon: str | None = None

@@ -172,10 +172,13 @@ def sync_to_active_episode(episode_id: str) -> Path:
     if beats_src.exists() and any(beats_src.iterdir()):
         shutil.copytree(beats_src, ACTIVE_EPISODE_DIR / "beats", dirs_exist_ok=True)
 
-    # Sync optional per-episode assets
+    # Sync optional per-episode assets & maps (OSM/route basemaps)
     ep_assets = ep_dir / "assets"
     if ep_assets.exists() and any(ep_assets.iterdir()):
         shutil.copytree(ep_assets, ACTIVE_EPISODE_DIR / "assets", dirs_exist_ok=True)
+    ep_maps = ep_dir / "maps"
+    if ep_maps.exists() and any(ep_maps.iterdir()):
+        shutil.copytree(ep_maps, ACTIVE_EPISODE_DIR / "maps", dirs_exist_ok=True)
 
     return ACTIVE_EPISODE_DIR
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -22,7 +23,19 @@ REPO_ROOT = TRACK_B_ROOT.parent.parent
 if str(TRACK_B_ROOT) not in sys.path:
     sys.path.insert(0, str(TRACK_B_ROOT))
 
-from blender_lib import camera_rails, cutaway, environment, lighting, materials, primitives, safe_bpy
+from blender_lib import (
+    architecture,
+    camera_rails,
+    cast_builders,
+    cutaway,
+    environment,
+    lighting,
+    materials,
+    osm_city,
+    primitives,
+    safe_bpy,
+    vfx,
+)
 
 
 def _parse_args() -> argparse.Namespace:
@@ -65,6 +78,79 @@ def _configure_mp4_output(scene: bpy.types.Scene, output_path: Path) -> None:
     scene.render.filepath = str(output_path)
 
 
+def _populate_scene_cast(
+    scene: bpy.types.Scene,
+    beat: dict,
+    episode_dir: Path,
+    frame_start: int,
+    frame_end: int,
+) -> None:
+    """Populate real OSM city blocks, humans, animals, foliage trees, and fire/water VFX from beat.scene_cast."""
+    sc = beat.get("scene_cast") or {}
+    ground_z = -1.65
+
+    # 1. Real OpenStreetMap 3D city surroundings if osm_layout.json exists
+    osm_path = episode_dir / "maps" / "osm_layout.json"
+    map_spec = sc.get("map_spec") or {}
+    if map_spec.get("osm_layout_file"):
+        cand = episode_dir / map_spec["osm_layout_file"]
+        if cand.is_file():
+            osm_path = cand
+    if osm_path.is_file() and (sc.get("environment_type", "temple_city") in ("temple_city", "city_aerial") or map_spec.get("mode") == "osm_3d"):
+        osm_city.build_osm_city_surroundings(osm_path, ground_z=ground_z)
+
+    # 2. Articulated humans in foreground / courtyard
+    humans = sc.get("humans") or []
+    h_idx = 0
+    for h in humans:
+        role = h.get("role", "villager")
+        pose = h.get("pose", "standing")
+        count = min(int(h.get("count", 1)), 12)
+        for c in range(count):
+            ang = math.radians(-55.0 + (h_idx * 26.0))
+            rad = 2.4 + (h_idx % 3) * 0.65
+            hx = math.sin(ang) * rad
+            hy = -math.cos(ang) * rad - 0.8
+            cast_builders.build_human_figure(
+                name=f"Human_{role}_{h_idx:02d}",
+                role=role,
+                pose=pose,
+                location=(hx, hy, ground_z),
+                rotation_z_deg=math.degrees(-ang),
+            )
+            h_idx += 1
+
+    # 3. Articulated animals
+    for a_idx, animal in enumerate(sc.get("animals") or []):
+        cast_builders.build_animal(
+            name=f"Animal_{animal}_{a_idx:02d}",
+            kind=animal,
+            location=(-2.8 + a_idx * 2.2, -3.2, ground_z),
+            rotation_z_deg=25.0 - a_idx * 20.0,
+        )
+
+    # 4. Foliage trees framing foreground & mid-ground
+    foliage_list = sc.get("foliage") or []
+    tree_spots = [(-3.4, -2.2), (3.5, -1.9), (-4.2, 1.4), (4.1, 1.8)]
+    for t_idx, f_kind in enumerate(foliage_list[:4]):
+        tx, ty = tree_spots[t_idx % len(tree_spots)]
+        cast_builders.build_foliage_tree(
+            name=f"Tree_{f_kind}_{t_idx:02d}",
+            kind=f_kind,
+            location=(tx, ty, ground_z),
+            scale=0.95 + (t_idx % 2) * 0.18,
+        )
+
+    # 5. Real animated VFX (fire, water, divine glow)
+    vfx_list = sc.get("vfx") or []
+    if "sacred_fire_flames" in vfx_list or "rising_embers" in vfx_list:
+        vfx.build_sacred_fire_yajnam(scene, location=(0.0, -2.1, ground_z), frame_start=frame_start, frame_end=frame_end)
+    if "water_ripples" in vfx_list:
+        vfx.build_lotus_water_pool(location=(2.8, -2.6, ground_z + 0.03), size_xy=(2.6, 2.0))
+    if "divine_glow_aura" in vfx_list:
+        vfx.build_divine_glow_aura(scene, location=(0.0, -1.2, -0.3))
+
+
 def _build_default_beat_scene(
     scene: bpy.types.Scene,
     beat: dict,
@@ -76,24 +162,33 @@ def _build_default_beat_scene(
 ) -> None:
     palette = manifest.get("palette", {})
     style = manifest.get("style", "explainer_3d")
-    environment.setup_environment(scene, style=style, ground_z=-1.65)
+    sc = beat.get("scene_cast") or {}
+    hdri_preset = sc.get("hdri_preset", "golden_hour")
+
+    environment.setup_environment(
+        scene, style=style, ground_z=-1.65, hdri_preset=hdri_preset, repo_root=REPO_ROOT
+    )
     lighting.setup_studio_lighting(style)
 
-    # Optional hero prop lookup (checks episode assets, series shared assets, and assets/3d/hero_props)
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:
-        if beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") == "cutaway_reveal":
+        if style == "mythology_3d" or "temple" in str(sc.get("environment_type", "")):
+            architecture.build_dravidian_gopuram(location=(0.0, 0.0, -1.65), scale=1.0)
+        elif beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") == "cutaway_reveal":
             cutaway.build_cutaway_assembly(palette, frame_start, frame_end)
         else:
             primitives.build_orbital_hero(
                 palette, frame_start, frame_end, beat_index=int(beat.get("index", 1))
             )
 
+    _populate_scene_cast(scene, beat, episode_dir, frame_start, frame_end)
+
     camera_rails.setup_camera_rail(
         scene,
-        camera_hint=beat.get("camera_hint", "orbit_slow"),
+        camera_hint=beat.get("camera_hint", "low_angle_hero"),
         frame_start=frame_start,
         frame_end=frame_end,
+        target_location=(0.0, 0.0, 0.85),
         video_format=manifest.get("format", "short"),
         angle_offset_deg=angle_offset_deg,
     )
@@ -122,6 +217,10 @@ def main() -> None:
         "materials": materials,
         "lighting": lighting,
         "camera_rails": camera_rails,
+        "architecture": architecture,
+        "cast_builders": cast_builders,
+        "osm_city": osm_city,
+        "vfx": vfx,
         "primitives": primitives,
         "cutaway": cutaway,
     }

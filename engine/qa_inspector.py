@@ -59,6 +59,41 @@ def _draw_safe_zone_guides(
     return Image.alpha_composite(out, overlay).convert("RGB")
 
 
+def audit_anti_primitive_rules(manifest) -> list[str]:
+    """Check beats against v3.0 hard anti-primitive, map, cast, and variety QA rules."""
+    flags: list[str] = []
+    geo_words = ("city", "village", "route", "journey", "march", "ஊர்", "ఊరు", "యాత్ర", "నగరం", "రాజ్య")
+    cast_words = ("king", "queen", "priest", "army", "soldier", "horse", "elephant", "child", "shiva", "రాజు", "రాణి", "పాప", "శివు", "సైన్యం", "గుర్రం")
+    prev_sig: tuple[str, str, str] | None = None
+
+    for b in manifest.beats:
+        text_l = b.narration.lower()
+        sc = b.scene_cast
+
+        if any(w in text_l for w in geo_words):
+            has_map = bool(sc and sc.map_spec)
+            if not has_map:
+                flags.append(
+                    f"Beat {b.index}: narration mentions city/journey/route but scene_cast.map_spec (OSM or route_2d) is missing."
+                )
+
+        if any(w in text_l for w in cast_words):
+            has_cast = bool(sc and (sc.humans or sc.animals))
+            if not has_cast:
+                flags.append(
+                    f"Beat {b.index}: narration mentions people/deities/animals but scene_cast.humans/animals is empty."
+                )
+
+        sig = (b.camera_hint or "", b.visual_mode or "", b.prop_name or "")
+        if prev_sig == sig:
+            flags.append(
+                f"Beat {b.index}: repeats exact same (camera_hint, visual_mode, prop_name) as Beat {b.index - 1}."
+            )
+        prev_sig = sig
+
+    return flags
+
+
 def run_qa_inspection(
     episode_id: str,
     beat_index: int | None = None,
@@ -158,12 +193,19 @@ def run_qa_inspection(
     )
     sync_to_active_episode(episode_id)
 
+    anti_primitive_flags = audit_anti_primitive_rules(manifest)
+    if anti_primitive_flags:
+        print("[qa] Anti-Primitive Audit Warnings:")
+        for fl in anti_primitive_flags:
+            print(f"  - {fl}")
+
     qa_log = {
         "episode_id": episode_id,
         "contact_sheet": str(sheet_path),
         "beats_inspected": len(rendered_tiles),
-        "safe_zone_guides": "subject(80..940,220..1460) + captions(90..930,1380..1580)",
-        "status": "passed",
+        "safe_zone_guides": f"{manifest.format} subject + caption zones",
+        "anti_primitive_flags": anti_primitive_flags,
+        "status": "passed" if not anti_primitive_flags else "needs_review",
     }
     (ep_dir / "qa_log.json").write_text(json.dumps(qa_log, indent=2), encoding="utf-8")
     print(f"[qa] Saved contact sheet -> {sheet_path}")

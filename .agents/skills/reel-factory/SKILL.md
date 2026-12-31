@@ -3,26 +3,26 @@ name: reel-factory
 description: Operate the dual-track automated short-form video factory (Remotion 2D + Blender 5.3 3D) from story generation to QA contact-sheet inspection and validated multi-platform packaging.
 ---
 
-# reel-factory v2.0 Workflow Skill
+# reel-factory v3.0 Workflow Skill
 
 Use this skill whenever generating, debugging, or rebuilding dual-format (`short` 9:16 | `youtube` 16:9) standalone videos or multi-part series in `reel-factory`.
 
 ## Architecture Separation
 - **Fixed Core (Git-tracked):** `engine/`, `config/`, `tracks/track_a_remotion/src/`, `tracks/track_b_blender/blender_lib/`.
-- **Ephemeral Content (Gitignored):** `scripts/` (including `*_series.json`), `workspace/<id>/` (including `refs/`, `assets/`, `shared_refs/`, `shared_assets/`), `assets/`, `output/`, `tracks/track_a_remotion/public/active_episode/`.
+- **Ephemeral Content (Gitignored):** `scripts/`, `workspace/` (including `maps/`, `refs/`, `voice_audition/`), `assets/` (including `env/hdri`, `env/textures`, `env/models`, `3d/`), `output/`, `tracks/track_a_remotion/public/active_episode/`.
 
-## End-to-End v2.0 Pipeline
-1. **Series Plan (`series plan`):** `python -m engine.cli series plan --series-id <sid> --topic "<topic>" --format short|youtube --parts auto`
-2. **Story (`story`):** `python -m engine.cli story --id <id> --topic "<topic>" --mode auto|real|fiction --style felt_2d|motion_2d|explainer_3d|mythology_3d --format short|youtube --ending auto|follow|next_part|youtube_cta --lang en|te|ta|hi`
-3. **Script + Dialogue Lint (`script` / `lint`):** `python -m engine.cli script --id <id>` (enforces Casual Storyteller rules, cold-open Beat 01 hook, Beat 02 reveal_bridge, format/series outro_cta)
-4. **Track Routing (`route`):** `python -m engine.cli route --id <id> --track auto|2d|3d|hybrid`
-5. **Reference Photos (`refs`):** `python -m engine.cli refs --id <id>` (downloads 2–4 Wikimedia Commons real photos + palette)
-6. **Hero 3D Mesh (`mesh`):** `python -m engine.cli mesh --id <id>` (`local_drop` / `local_or_kaggle_api` / `tripo_api` / `meshy_api` / palette-matched textured proxy)
-7. **Real-vs-3D Similarity Gate (`asset-qa`):** `python -m engine.cli asset-qa --id <id>` -> **MUST inspect `workspace/<id>/qa_ref_vs_3d.png`** before rendering 3D beats
-8. **Audio (`audio`) & Alignment (`align`):** `python -m engine.cli audio --id <id>` && `python -m engine.cli align --id <id>`
-9. **Beat Visual QA Gate (`qa`):** `python -m engine.cli qa --id <id>` -> **MUST inspect `workspace/<id>/qa_contact_sheet.png`**
-10. **Render (`render`) & Package (`package`):** `python -m engine.cli render --id <id>` && `python -m engine.cli package --id <id>`
-11. **Multi-Part Part-1 Gate:** For `total_parts > 1`, **HARD STOP after Part 1** (`series run-part1`). Wait for explicit user approval (`series approve` -> `series continue`) or rework (`series rework-part1`).
+## End-to-End v3.0 Pipeline
+1. **Voice Setup (once per language):**
+   - `python -m engine.cli voice audition --language te --provider sarvam --text "<casual hook>"`
+   - `python -m engine.cli voice lock --language te --provider sarvam --voice advait --pace 1.05`
+2. **Series Plan (`series plan`):** `python -m engine.cli series plan --series-id <sid> --topic "<topic>" --format short|youtube --parts auto`
+3. **Story & Script + Lint (`story` / `script`):** Define `scene_cast` (humans, animals, foliage, VFX, HDRI, `map_spec`) on every beat and pass casual dialogue lint.
+4. **Maps (`map osm` / `map route`):** Fetch real OpenStreetMap 3D city blocks/roads or animated Carto/OSM route basemap (`MapRouteScene.tsx`).
+5. **References, Meshes & Cast (`refs` / `mesh` / `cast`):** Fetch Wikimedia Commons photos, resolve `.glb`s, and cache Poly Haven CC0 HDRI sky + PBR textures + trees into `assets/env/`.
+6. **Real-vs-3D Gate (`asset-qa`):** Inspect `workspace/<id>/qa_ref_vs_3d.png`.
+7. **Audio & Alignment (`audio` / `align`):** Strictly uses the locked voice from `config/voices.yaml`.
+8. **Hard Anti-Primitive Beat QA (`qa`):** Inspect `workspace/<id>/qa_contact_sheet.png` (no brown voids, no lasagna stacks, no lone cones/blobs, real maps + populated cast + fire/water VFX).
+9. **Render (`render`) & Package (`package`):** For multi-part series, **HARD STOP after Part 1** (`series run-part1`) for user confirmation (`series approve` -> `series continue` or `series rework-part1`).
 
 ## Reference Guides
 - [Story Guidelines](./references/story_guidelines.md) — `--mode auto|real|fiction`, factual grounding, Story Bible.

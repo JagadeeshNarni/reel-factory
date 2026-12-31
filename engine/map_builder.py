@@ -1,0 +1,321 @@
+"""Real-world Map Engine: Mode A (OSM Overpass 3D City Layout) & Mode B (Animated Route Basemap)."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import requests
+from PIL import Image, ImageDraw
+
+from engine.schema import MapSpec, RouteWaypoint
+from engine.utils import ensure_episode_workspace
+
+USER_AGENT = "reel-factory/3.0 (https://github.com/JagadeeshNarni/ai-agent; educational video pipeline)"
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+OVERPASS_MIRRORS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+]
+
+# Built-in fallback coordinates for common historic/geographic waypoints if Nominatim rate-limits
+KNOWN_PLACES: dict[str, tuple[float, float]] = {
+    "madurai": (9.9195, 78.1193),
+    "meenakshi amman temple, madurai": (9.9195, 78.1193),
+    "madurai meenakshi temple": (9.9195, 78.1193),
+    "kanchipuram": (12.8342, 79.7036),
+    "vindhya range": (23.2599, 77.4126),
+    "mount kailash": (31.0675, 81.3119),
+    "kailash": (31.0675, 81.3119),
+    "varanasi": (25.3176, 82.9739),
+    "delhi": (28.6139, 77.2090),
+    "hampi": (15.3350, 76.4600),
+    "thanjavur": (10.7870, 79.1378),
+    "rome": (41.9028, 12.4964),
+}
+
+
+def geocode_place(place_name: str) -> tuple[float, float]:
+    """Resolve place_name to (lat, lon) via Nominatim with known-places fallback."""
+    key = place_name.strip().lower()
+    if key in KNOWN_PLACES:
+        return KNOWN_PLACES[key]
+    try:
+        resp = requests.get(
+            NOMINATIM_URL,
+            params={"q": place_name, "format": "json", "limit": 1},
+            headers={"User-Agent": USER_AGENT},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if data:
+            return float(data[0]["lat"]), float(data[0]["lon"])
+    except Exception as exc:
+        print(f"[map_builder] Nominatim lookup warning for {place_name!r}: {exc}")
+
+    for known, coords in KNOWN_PLACES.items():
+        if known in key or key in known:
+            return coords
+    raise ValueError(f"Could not geocode place {place_name!r}. Pass explicit --lat and --lon.")
+
+
+def _latlon_to_local_m(lat: float, lon: float, center_lat: float, center_lon: float) -> tuple[float, float]:
+    """Project lat/lon to local tangent-plane meters (x=East, y=North) around center."""
+    m_per_deg_lat = 111_320.0
+    m_per_deg_lon = 111_320.0 * math.cos(math.radians(center_lat))
+    x = (lon - center_lon) * m_per_deg_lon
+    y = (lat - center_lat) * m_per_deg_lat
+    return round(x, 2), round(y, 2)
+
+
+def fetch_osm_layout(
+    episode_id: str,
+    place_name: str,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_m: int = 500,
+) -> Path:
+    """Mode A: Fetch real OSM buildings, roads, and water bodies into workspace/<id>/maps/osm_layout.json."""
+    ep_dir = ensure_episode_workspace(episode_id)
+    maps_dir = ep_dir / "maps"
+    maps_dir.mkdir(exist_ok=True)
+
+    if lat is None or lon is None:
+        lat, lon = geocode_place(place_name)
+
+    query = f"""
+    [out:json][timeout:30];
+    (
+      way["building"](around:{radius_m},{lat},{lon});
+      way["highway"~"primary|secondary|tertiary|residential|pedestrian|living_street|unclassified"](around:{radius_m},{lat},{lon});
+      way["natural"="water"](around:{radius_m},{lat},{lon});
+      way["waterway"](around:{radius_m},{lat},{lon});
+      way["leisure"="park"](around:{radius_m},{lat},{lon});
+    );
+    out body;
+    >;
+    out skel qt;
+    """
+
+    raw_data: dict[str, Any] | None = None
+    last_err: Exception | None = None
+    for mirror in OVERPASS_MIRRORS:
+        try:
+            resp = requests.post(
+                mirror,
+                data={"data": query},
+                headers={"User-Agent": USER_AGENT},
+                timeout=35,
+            )
+            resp.raise_for_status()
+            raw_data = resp.json()
+            break
+        except Exception as exc:
+            last_err = exc
+            print(f"[map_builder] Overpass mirror {mirror} failed: {exc}")
+
+    if raw_data is None:
+        raise RuntimeError(f"All Overpass mirrors failed: {last_err}")
+
+    nodes: dict[int, tuple[float, float]] = {}
+    for el in raw_data.get("elements", []):
+        if el.get("type") == "node":
+            nodes[int(el["id"])] = _latlon_to_local_m(
+                float(el["lat"]), float(el["lon"]), lat, lon
+            )
+
+    buildings: list[dict[str, Any]] = []
+    roads: list[dict[str, Any]] = []
+    water_bodies: list[dict[str, Any]] = []
+    parks: list[dict[str, Any]] = []
+
+    for el in raw_data.get("elements", []):
+        if el.get("type") != "way":
+            continue
+        tags = el.get("tags") or {}
+        pts = [nodes[nid] for nid in el.get("nodes", []) if nid in nodes]
+        if len(pts) < 2:
+            continue
+
+        if "building" in tags and len(pts) >= 3:
+            levels_raw = tags.get("building:levels", "2")
+            try:
+                levels = max(1, min(8, int(float(str(levels_raw).split(";")[0]))))
+            except Exception:
+                levels = 2
+            buildings.append(
+                {
+                    "id": el["id"],
+                    "kind": tags.get("building", "yes"),
+                    "name": tags.get("name", ""),
+                    "levels": levels,
+                    "points": pts[:32],
+                }
+            )
+        elif "highway" in tags:
+            roads.append(
+                {
+                    "id": el["id"],
+                    "kind": tags.get("highway", "residential"),
+                    "name": tags.get("name", ""),
+                    "points": pts,
+                }
+            )
+        elif tags.get("natural") == "water" or "waterway" in tags:
+            water_bodies.append(
+                {
+                    "id": el["id"],
+                    "name": tags.get("name", ""),
+                    "points": pts,
+                }
+            )
+        elif tags.get("leisure") == "park":
+            parks.append({"id": el["id"], "points": pts})
+
+    layout = {
+        "place_name": place_name,
+        "center": {"lat": lat, "lon": lon},
+        "radius_m": radius_m,
+        "stats": {
+            "buildings": len(buildings),
+            "roads": len(roads),
+            "water_bodies": len(water_bodies),
+            "parks": len(parks),
+        },
+        "buildings": buildings[:350],
+        "roads": roads[:220],
+        "water_bodies": water_bodies[:30],
+        "parks": parks[:20],
+    }
+
+    out_path = maps_dir / "osm_layout.json"
+    out_path.write_text(json.dumps(layout, indent=2), encoding="utf-8")
+    print(
+        f"[map_builder] Saved OSM 3D layout -> {out_path} "
+        f"(buildings={len(buildings)}, roads={len(roads)}, water={len(water_bodies)})"
+    )
+    return out_path
+
+
+def _latlon_to_tile_xy(lat: float, lon: float, zoom: int) -> tuple[float, float]:
+    lat_rad = math.radians(max(-85.0, min(85.0, lat)))
+    n = 2.0 ** zoom
+    x = (lon + 180.0) / 360.0 * n
+    y = (1.0 - math.asinh(math.tan(lat_rad)) / math.pi) / 2.0 * n
+    return x, y
+
+
+def _download_basemap_tiles(
+    min_lat: float,
+    max_lat: float,
+    min_lon: float,
+    max_lon: float,
+    out_img: Path,
+    zoom: int = 5,
+) -> tuple[int, int, float, float, float, float]:
+    """Download Carto Voyager / Positron tiles covering bbox and stitch into out_img.
+    Returns (img_w, img_h, x0_tile, y0_tile, x1_tile, y1_tile).
+    """
+    tx_min_f, ty_min_f = _latlon_to_tile_xy(max_lat, min_lon, zoom)
+    tx_max_f, ty_max_f = _latlon_to_tile_xy(min_lat, max_lon, zoom)
+    x0 = max(0, int(math.floor(tx_min_f)) - 1)
+    y0 = max(0, int(math.floor(ty_min_f)) - 1)
+    x1 = min((1 << zoom) - 1, int(math.floor(tx_max_f)) + 1)
+    y1 = min((1 << zoom) - 1, int(math.floor(ty_max_f)) + 1)
+
+    cols = max(1, min(6, x1 - x0 + 1))
+    rows = max(1, min(6, y1 - y0 + 1))
+    x1 = x0 + cols - 1
+    y1 = y0 + rows - 1
+
+    canvas = Image.new("RGB", (cols * 256, rows * 256), (236, 224, 200))
+    headers = {"User-Agent": USER_AGENT}
+    fetched_any = False
+
+    for tx in range(x0, x1 + 1):
+        for ty in range(y0, y1 + 1):
+            url = f"https://a.basemaps.cartocdn.com/rastertiles/voyager/{zoom}/{tx}/{ty}.png"
+            try:
+                resp = requests.get(url, headers=headers, timeout=15)
+                if resp.status_code == 200:
+                    from io import BytesIO
+
+                    tile = Image.open(BytesIO(resp.content)).convert("RGB")
+                    canvas.paste(tile, ((tx - x0) * 256, (ty - y0) * 256))
+                    fetched_any = True
+            except Exception:
+                pass
+
+    if not fetched_any:
+        # Clean stylized parchment relief grid fallback if offline
+        draw = ImageDraw.Draw(canvas)
+        w, h = canvas.size
+        for gx in range(0, w, 64):
+            draw.line([(gx, 0), (gx, h)], fill=(214, 198, 170), width=1)
+        for gy in range(0, h, 64):
+            draw.line([(0, gy), (w, gy)], fill=(214, 198, 170), width=1)
+
+    canvas.save(out_img)
+    return canvas.width, canvas.height, float(x0), float(y0), float(x1 + 1), float(y1 + 1)
+
+
+def build_route_map(
+    episode_id: str,
+    waypoint_names: list[str],
+    route_title: str = "Historic Journey",
+    zoom: int = 5,
+) -> MapSpec:
+    """Mode B: Geocode waypoints, download Carto basemap tiles, and export pixel-projected route manifest."""
+    if len(waypoint_names) < 2:
+        raise ValueError("build_route_map requires at least 2 waypoints.")
+
+    ep_dir = ensure_episode_workspace(episode_id)
+    maps_dir = ep_dir / "maps"
+    maps_dir.mkdir(exist_ok=True)
+
+    coords: list[tuple[str, float, float]] = []
+    for name in waypoint_names:
+        lat, lon = geocode_place(name)
+        coords.append((name, lat, lon))
+
+    lats = [c[1] for c in coords]
+    lons = [c[2] for c in coords]
+    basemap_path = maps_dir / "route_basemap.png"
+
+    img_w, img_h, x0, y0, x1, y1 = _download_basemap_tiles(
+        min(lats), max(lats), min(lons), max(lons), basemap_path, zoom=zoom
+    )
+
+    waypoints: list[RouteWaypoint] = []
+    for idx, (name, lat, lon) in enumerate(coords):
+        tx, ty = _latlon_to_tile_xy(lat, lon, zoom)
+        # Normalized 0..1000 SVG coordinate space matching basemap aspect
+        nx = ((tx - x0) / max(1e-6, (x1 - x0))) * 1000.0
+        ny = ((ty - y0) / max(1e-6, (y1 - y0))) * 1000.0
+        waypoints.append(
+            RouteWaypoint(
+                name=name,
+                lat=round(lat, 5),
+                lon=round(lon, 5),
+                x=round(nx, 2),
+                y=round(ny, 2),
+                era_label=f"STOP {idx + 1}",
+            )
+        )
+
+    spec = MapSpec(
+        mode="route_2d",
+        place_name=waypoint_names[0],
+        lat=coords[0][1],
+        lon=coords[0][2],
+        basemap_image="maps/route_basemap.png",
+        route_title=route_title,
+        waypoints=waypoints,
+    )
+    out_json = maps_dir / "route_manifest.json"
+    out_json.write_text(spec.model_dump_json(indent=2), encoding="utf-8")
+    print(f"[map_builder] Saved route map ({len(waypoints)} waypoints, {img_w}x{img_h}) -> {out_json}")
+    return spec

@@ -42,7 +42,8 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
           ...(beat.palette_override || {}),
         };
 
-        const is3d = beat.render_track === 'track_b_3d';
+        const isRouteBeat = beat.scene_cast?.map_spec?.mode === 'route_2d';
+        const is3d = beat.render_track === 'track_b_3d' && !isRouteBeat;
         const padded = String(beat.index).padStart(2, '0');
         const mediaMode = availableBeatVideos[beat.index];
 

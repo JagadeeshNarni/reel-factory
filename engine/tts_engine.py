@@ -100,25 +100,35 @@ def _synth_sarvam(
     backend_cfg = voices_cfg["backends"]["sarvam"]
     api_key = os.getenv(backend_cfg.get("env_key", "SARVAM_API_KEY"), "").strip()
     lang_cfg = voices_cfg["languages"].get(language, {})
+    is_locked = bool(lang_cfg.get("locked", False))
 
     if not api_key:
+        if is_locked:
+            raise RuntimeError(
+                f"Voice for '{language}' is LOCKED to sarvam/{voice}, but SARVAM_API_KEY is not set in .env. "
+                "Refusing silent fallback to robotic Edge-TTS."
+            )
         fallback = lang_cfg.get("fallback_backend")
         if fallback and fallback in PROVIDER_REGISTRY:
             fb_voice = lang_cfg.get("fallback_voice", "af_heart")
             print(
                 f"[tts] SARVAM_API_KEY not set; falling back to {fallback} ({fb_voice})."
             )
-            PROVIDER_REGISTRY[fallback](text, out_wav, fb_voice, "en", voices_cfg)
+            PROVIDER_REGISTRY[fallback](text, out_wav, fb_voice, language, voices_cfg)
             return
         raise RuntimeError(
             "SARVAM_API_KEY is required for Sarvam TTS backend. Set it in .env."
         )
 
+    pace = float(lang_cfg.get("pace", backend_cfg.get("default_pace", 1.05)))
+    loudness = float(backend_cfg.get("default_loudness", 1.15))
     payload = {
         "inputs": [text],
-        "target_language_code": lang_cfg.get("sarvam_lang", "hi-IN"),
+        "target_language_code": lang_cfg.get("sarvam_lang", "te-IN"),
         "speaker": voice,
-        "model": backend_cfg.get("model", "bulbul:v2"),
+        "model": backend_cfg.get("model", "bulbul:v3"),
+        "pace": pace,
+        "loudness": loudness,
         "enable_preprocessing": True,
     }
     resp = requests.post(
@@ -131,6 +141,80 @@ def _synth_sarvam(
     data = resp.json()
     audio_b64 = data["audios"][0]
     out_wav.write_bytes(base64.b64decode(audio_b64))
+
+
+@register_provider("google_chirp3")
+def _synth_google_chirp3(
+    text: str,
+    out_wav: Path,
+    voice: str,
+    language: str,
+    voices_cfg: dict[str, Any],
+) -> None:
+    backend_cfg = voices_cfg["backends"]["google_chirp3"]
+    lang_cfg = voices_cfg["languages"].get(language, {})
+    creds_path = os.getenv(backend_cfg.get("env_creds", "GOOGLE_APPLICATION_CREDENTIALS"), "").strip()
+    api_key = os.getenv("GOOGLE_TTS_API_KEY", "").strip()
+    if not creds_path and not api_key:
+        raise RuntimeError(
+            f"Google Chirp 3 HD ({voice}) requires GOOGLE_APPLICATION_CREDENTIALS (or GOOGLE_TTS_API_KEY) in .env. "
+            "Refusing silent fallback to Edge-TTS."
+        )
+
+    locale = lang_cfg.get("chirp_locale", "te-IN")
+    full_voice = voice if voice.startswith(f"{locale}-") else f"{locale}-Chirp3-HD-{voice}"
+    pace = float(lang_cfg.get("pace", 1.05))
+    body = {
+        "input": {"text": text},
+        "voice": {"languageCode": locale, "name": full_voice},
+        "audioConfig": {"audioEncoding": "LINEAR16", "speakingRate": pace, "sampleRateHertz": 24000},
+    }
+    url = backend_cfg["api_url"]
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        url = f"{url}?key={api_key}"
+    else:
+        import google.auth
+        import google.auth.transport.requests
+
+        creds, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        creds.refresh(google.auth.transport.requests.Request())
+        headers["Authorization"] = f"Bearer {creds.token}"
+
+    resp = requests.post(url, headers=headers, json=body, timeout=60)
+    resp.raise_for_status()
+    out_wav.write_bytes(base64.b64decode(resp.json()["audioContent"]))
+
+
+@register_provider("elevenlabs")
+def _synth_elevenlabs(
+    text: str,
+    out_wav: Path,
+    voice: str,
+    language: str,
+    voices_cfg: dict[str, Any],
+) -> None:
+    backend_cfg = voices_cfg["backends"]["elevenlabs"]
+    api_key = os.getenv(backend_cfg.get("env_key", "ELEVENLABS_API_KEY"), "").strip()
+    if not api_key:
+        raise RuntimeError(
+            f"ElevenLabs ({voice}) requires ELEVENLABS_API_KEY in .env. "
+            "Refusing silent fallback to Edge-TTS."
+        )
+
+    url = f"{backend_cfg['api_url']}/{voice}"
+    resp = requests.post(
+        url,
+        headers={"xi-api-key": api_key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+        json={"text": text, "model_id": backend_cfg.get("model_id", "eleven_multilingual_v2")},
+        timeout=60,
+    )
+    resp.raise_for_status()
+    tmp_mp3 = out_wav.with_suffix(".mp3")
+    tmp_mp3.write_bytes(resp.content)
+    ffmpeg = resolve_ffmpeg()
+    run_cmd([ffmpeg, "-y", "-i", str(tmp_mp3), "-ar", "24000", "-ac", "1", str(out_wav)])
+    tmp_mp3.unlink(missing_ok=True)
 
 
 @register_provider("edge_tts")
@@ -223,13 +307,18 @@ def generate_audio(
     lang_cfg = voices_cfg["languages"].get(
         brief.language, voices_cfg["languages"]["en"]
     )
-    backend = (
-        backend_override
-        or os.getenv("DEFAULT_TTS_BACKEND", "").strip()
-        or lang_cfg.get("backend")
-        or voices_cfg.get("default_backend", "kokoro_onnx")
-    )
-    voice = voice_override or lang_cfg.get("default_voice", "am_adam")
+    if lang_cfg.get("locked", False):
+        backend = lang_cfg["backend"]
+        voice = lang_cfg["default_voice"]
+        print(f"[tts] Using PERMANENTLY LOCKED voice for '{brief.language}': {backend}/{voice}")
+    else:
+        backend = (
+            backend_override
+            or os.getenv("DEFAULT_TTS_BACKEND", "").strip()
+            or lang_cfg.get("backend")
+            or voices_cfg.get("default_backend", "kokoro_onnx")
+        )
+        voice = voice_override or lang_cfg.get("default_voice", "am_adam")
 
     if backend not in PROVIDER_REGISTRY:
         raise ValueError(

@@ -5,6 +5,37 @@ export interface PuppetPose {
   bounce?: number;
 }
 
+export interface RouteWaypoint {
+  name: string;
+  lat: number;
+  lon: number;
+  x: number;
+  y: number;
+  era_label?: string | null;
+}
+
+export interface MapSpec {
+  mode: 'osm_3d' | 'route_2d';
+  place_name?: string | null;
+  lat?: number | null;
+  lon?: number | null;
+  radius_m?: number;
+  osm_layout_file?: string | null;
+  basemap_image?: string | null;
+  route_title?: string | null;
+  waypoints?: RouteWaypoint[];
+}
+
+export interface SceneCast {
+  environment_type: string;
+  hdri_preset?: 'golden_hour' | 'clear_daylight' | 'mountain_dusk' | 'night_stars';
+  humans?: Array<{role: string; pose: string; count: number}>;
+  animals?: string[];
+  foliage?: string[];
+  vfx?: string[];
+  map_spec?: MapSpec | null;
+}
+
 export interface BeatSpec {
   index: number;
   role?: 'hook' | 'reveal_bridge' | 'body' | 'outro_cta';
@@ -19,6 +50,7 @@ export interface BeatSpec {
   scene_description?: string;
   prop_name?: string | null;
   ref_query?: string | null;
+  scene_cast?: SceneCast | null;
   palette_override?: Record<string, string> | null;
   puppet_pose?: PuppetPose | null;
   svg_icon?: string | null;

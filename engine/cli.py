@@ -7,8 +7,11 @@ import sys
 
 from engine.align import align_episode
 from engine.asset_qa import run_asset_qa
+from engine.cast_resolver import resolve_episode_cast
+from engine.map_builder import build_route_map, fetch_osm_layout
 from engine.mesh_gen import generate_hero_meshes
 from engine.packager import package_episode, render_final_video
+from engine.polyhaven_fetcher import fetch_cc0_model, fetch_hdri, fetch_pbr_texture
 from engine.qa_inspector import run_qa_inspection
 from engine.ref_fetcher import fetch_references
 from engine.router import route_episode
@@ -24,6 +27,7 @@ from engine.series_planner import (
 from engine.stager import stage_episode
 from engine.story_gen import generate_story, load_story_brief
 from engine.tts_engine import generate_audio
+from engine.voice_audition import audition_voices, lock_voice
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -159,6 +163,56 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp_stat = s_sub.add_parser("status", help="Show series approval status and parts breakdown")
     sp_stat.add_argument("--series-id", required=True)
+
+    # v3.0 Map commands (OSM 3D layout + Animated Route map)
+    p_map = sub.add_parser("map", help="Fetch real OSM 3D city layout or animated route basemap")
+    m_sub = p_map.add_subparsers(dest="map_cmd", required=True)
+
+    mp_osm = m_sub.add_parser("osm", help="Fetch real OpenStreetMap building/road/water 3D layout")
+    mp_osm.add_argument("--id", required=True)
+    mp_osm.add_argument("--place", required=True)
+    mp_osm.add_argument("--lat", type=float, default=None)
+    mp_osm.add_argument("--lon", type=float, default=None)
+    mp_osm.add_argument("--radius", type=int, default=500)
+
+    mp_rt = m_sub.add_parser("route", help="Build animated route basemap & projected waypoints")
+    mp_rt.add_argument("--id", required=True)
+    mp_rt.add_argument("--waypoint", action="append", required=True)
+    mp_rt.add_argument("--title", default="Historic Journey")
+    mp_rt.add_argument("--zoom", type=int, default=5)
+
+    # v3.0 Poly Haven CC0 & Cast Resolver commands
+    p_ph = sub.add_parser("polyhaven", help="Fetch and cache CC0 HDRIs, PBR textures, and 3D models into assets/env/")
+    p_ph.add_argument("--hdri", default=None)
+    p_ph.add_argument("--texture", default=None)
+    p_ph.add_argument("--model", default=None)
+
+    p_cast = sub.add_parser("cast", help="Resolve scene_cast (HDRIs, humans, animals, foliage, hero props) for an episode")
+    p_cast.add_argument("--id", required=True)
+    p_cast.add_argument("--no-download", action="store_true")
+
+    # v3.0 Voice Audition & Permanent Single-Voice Lock
+    p_voice = sub.add_parser("voice", help="Audition storytelling voices and permanently lock one voice")
+    v_sub = p_voice.add_subparsers(dest="voice_cmd", required=True)
+
+    vp_aud = v_sub.add_parser("audition", help="Generate numbered voice samples in workspace/voice_audition/")
+    vp_aud.add_argument("--language", "--lang", dest="language", required=True)
+    vp_aud.add_argument(
+        "--provider",
+        choices=["sarvam", "google_chirp3", "elevenlabs", "kokoro_onnx", "edge_tts"],
+        required=True,
+    )
+    vp_aud.add_argument("--text", required=True)
+
+    vp_lock = v_sub.add_parser("lock", help="Permanently lock ONE voice in config/voices.yaml (blocks silent Edge-TTS fallback)")
+    vp_lock.add_argument("--language", "--lang", dest="language", required=True)
+    vp_lock.add_argument(
+        "--provider",
+        choices=["sarvam", "google_chirp3", "elevenlabs", "kokoro_onnx", "edge_tts"],
+        required=True,
+    )
+    vp_lock.add_argument("--voice", required=True)
+    vp_lock.add_argument("--pace", type=float, default=1.05)
 
     return parser
 
@@ -340,6 +394,45 @@ def main(argv: list[str] | None = None) -> int:
             )
             for p in sm.parts:
                 print(f"  Part {p.part_number}: {p.episode_id} | status={p.status} | ending={p.ending_mode}")
+
+    elif args.command == "map":
+        if args.map_cmd == "osm":
+            fetch_osm_layout(
+                episode_id=args.id,
+                place_name=args.place,
+                lat=args.lat,
+                lon=args.lon,
+                radius_m=args.radius,
+            )
+        elif args.map_cmd == "route":
+            build_route_map(
+                episode_id=args.id,
+                waypoint_names=args.waypoint,
+                route_title=args.title,
+                zoom=args.zoom,
+            )
+
+    elif args.command == "polyhaven":
+        if args.hdri:
+            fetch_hdri(args.hdri)
+        if args.texture:
+            fetch_pbr_texture(args.texture)
+        if args.model:
+            fetch_cc0_model(args.model)
+
+    elif args.command == "cast":
+        resolve_episode_cast(episode_id=args.id, download_polyhaven=not args.no_download)
+
+    elif args.command == "voice":
+        if args.voice_cmd == "audition":
+            audition_voices(language=args.language, provider=args.provider, text=args.text)
+        elif args.voice_cmd == "lock":
+            lock_voice(
+                language=args.language,
+                provider=args.provider,
+                voice=args.voice,
+                pace=args.pace,
+            )
 
     return 0
 
