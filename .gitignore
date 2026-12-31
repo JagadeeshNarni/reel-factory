@@ -27,6 +27,10 @@ tracks/track_a_remotion/public/active_episode/*
 *.rar
 *.7z
 
+# Do not ignore files inside assets/
+!common-assets/
+!common-assets/**
+
 # Models, caches, environments, and build outputs
 models/
 .cache/
