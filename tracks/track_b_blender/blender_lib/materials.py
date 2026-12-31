@@ -326,14 +326,14 @@ def make_asphalt(name: str = "Asphalt", wet: bool = False) -> bpy.types.Material
 
     col_ramp = nt.nodes.new("ShaderNodeValToRGB")
     col_ramp.color_ramp.elements[0].position = 0.25
-    col_ramp.color_ramp.elements[0].color = hex_to_rgba("#060709")
-    col_ramp.color_ramp.elements[1].position = 0.80
-    col_ramp.color_ramp.elements[1].color = hex_to_rgba("#12151B")
+    col_ramp.color_ramp.elements[0].color = hex_to_rgba("#040507")
+    col_ramp.color_ramp.elements[1].position = 0.82
+    col_ramp.color_ramp.elements[1].color = hex_to_rgba("#0D1015")
 
     r_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    r_ramp.color_ramp.elements[0].position = 0.42
-    r_ramp.color_ramp.elements[0].color = (0.06, 0.06, 0.06, 1.0) if wet else (0.70, 0.70, 0.70, 1.0)
-    r_ramp.color_ramp.elements[1].position = 0.62
+    r_ramp.color_ramp.elements[0].position = 0.44
+    r_ramp.color_ramp.elements[0].color = (0.06, 0.06, 0.06, 1.0) if wet else (0.72, 0.72, 0.72, 1.0)
+    r_ramp.color_ramp.elements[1].position = 0.60
     r_ramp.color_ramp.elements[1].color = (0.72, 0.72, 0.72, 1.0) if wet else (0.90, 0.90, 0.90, 1.0)
 
     bump = nt.nodes.new("ShaderNodeBump")
@@ -349,10 +349,12 @@ def make_asphalt(name: str = "Asphalt", wet: bool = False) -> bpy.types.Material
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     _wire_crevice_ao(nt, bsdf, col_ramp.outputs["Color"], ao_distance=0.9, ao_strength=0.45)
-    bsdf.inputs["Metallic"].default_value = 0.01
+    bsdf.inputs["Metallic"].default_value = 0.0
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.18 if wet else 0.10
     if wet and "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.08
-        bsdf.inputs["Coat Roughness"].default_value = 0.14
+        bsdf.inputs["Coat Weight"].default_value = 0.04
+        bsdf.inputs["Coat Roughness"].default_value = 0.12
     return mat
 
 

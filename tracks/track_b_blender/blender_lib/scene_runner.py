@@ -113,6 +113,14 @@ def _import_common_or_video_glb(
         for ext in ("*.glb", "*.gltf", "*.fbx"):
             for cand in sorted(folder.glob(ext)):
                 stem_l = cand.stem.lower()
+                if category == "characters" and any(
+                    frag in stem_l for frag in ("_arms", "_body", "_feet", "_legs", "_bracer", "_belt", "_boot", "_kneepad", "_hood", "_pauldron", "building_", "parking_", "archery_", "blacksmith_")
+                ):
+                    continue
+                if stem_l == query.lower():
+                    best_path = cand
+                    best_score = 999
+                    break
                 score = sum(3 for t in expanded if t in stem_l.split("_")) + sum(2 for t in expanded if t in stem_l)
                 if score > best_score:
                     best_score = score
@@ -216,20 +224,30 @@ def _populate_scene_cast(
                 rot_deg = 18.0 - h_idx * 22.0
 
             char_name = f"Char_{role}_{h_idx:02d}"
-            cast_builders.build_human_figure(
-                name=char_name,
-                role=role,
-                pose=pose,
-                location=(hx, hy, ground_z),
-                rotation_z_deg=rot_deg,
-                variant_seed=h_idx,
-                size_class=size_class,
-                height_m=declared_h,
-                silhouette_style=silhouette,
-                headgear_type=headgear,
-                held_item=held,
-                palette=pal,
+            target_h = float(declared_h) if declared_h is not None else scale_rules.SIZE_CLASSES_M.get(size_class, 1.70)
+            preferred_chars = ["male_ranger", "female_ranger", "mage", "rogue", "barbarian", "warrior_knight"]
+            char_query = role if any(k in role.lower() for k in ("peasant", "ranger", "rogue", "mage", "knight", "barbarian")) else preferred_chars[h_idx % len(preferred_chars)]
+            imported_char = _import_common_or_video_glb(
+                "characters", char_query, episode_dir, target_h, (hx, hy, ground_z), rot_deg, pose=action
             )
+            if imported_char is not None:
+                imported_char.name = char_name
+                print(f"[scene_runner] Loaded real character GLB for {char_name}: query={char_query}")
+            else:
+                cast_builders.build_human_figure(
+                    name=char_name,
+                    role=role,
+                    pose=pose,
+                    location=(hx, hy, ground_z),
+                    rotation_z_deg=rot_deg,
+                    variant_seed=h_idx,
+                    size_class=size_class,
+                    height_m=declared_h,
+                    silhouette_style=silhouette,
+                    headgear_type=headgear,
+                    held_item=held,
+                    palette=pal,
+                )
             if declared_h is not None:
                 expected_heights[char_name] = float(declared_h)
             h_idx += 1
@@ -251,17 +269,26 @@ def _populate_scene_cast(
                 rotation_z_deg=20.0 - a_idx * 18.0,
             )
 
-    # 4. Metric foliage trees (in realistic PBR scenes use branched dark-bark deep-green trees to avoid cartoon style clash)
+    # 4. Metric foliage trees (prefer real non-apple 3D GLB trees from common-assets/foliage/)
     foliage_list = sc.get("foliage") or []
     tree_spots = [(-11.5, -10.5), (12.0, -10.0), (-16.5, 4.0), (17.0, 5.5), (-14.0, -21.0), (14.5, -21.0)]
+    preferred_trees = ["kn_tree_oak", "common_tree_1", "common_tree_2", "cypress_tree"]
     for t_idx, f_kind in enumerate(foliage_list[:6]):
         tx, ty = tree_spots[t_idx % len(tree_spots)]
-        cast_builders.build_foliage_tree(
-            name=f"Tree_{f_kind}_{t_idx:02d}",
-            kind=f_kind,
-            location=(tx, ty, ground_z),
-            scale=1.05 + (t_idx % 2) * 0.16,
+        target_h = scale_rules.SIZE_CLASSES_M["foliage_tree"] + (t_idx % 3) * 1.1
+        tree_q = preferred_trees[t_idx % len(preferred_trees)]
+        imported_tree = _import_common_or_video_glb(
+            "foliage", tree_q, episode_dir, target_h, (tx, ty, ground_z), t_idx * 47.0
         )
+        if imported_tree is not None:
+            print(f"[scene_runner] Loaded real foliage GLB: query={tree_q}")
+        else:
+            cast_builders.build_foliage_tree(
+                name=f"Tree_{f_kind}_{t_idx:02d}",
+                kind=f_kind,
+                location=(tx, ty, ground_z),
+                scale=1.05 + (t_idx % 2) * 0.16,
+            )
 
     # 5. Data-driven story props (from beat.scene_cast.props)
     for p_idx, prop_key in enumerate(sc.get("props") or []):

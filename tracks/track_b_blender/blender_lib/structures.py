@@ -277,7 +277,8 @@ def build_urban_street_alley(
         ld.shadow_soft_size = 0.5
         lo = bpy.data.objects.new(f"{prefix}_LampSpot_{idx}", ld)
         lo.location = (lx + arm_dir * 1.55, ly, 5.1)
-        lo.rotation_euler = (math.radians(8.0), math.radians(arm_dir * -28.0), 0.0)
+        # Keep urban street camera slightly more centered so BOTH left and right facades read clearly
+        lo.rotation_euler = (math.radians(8.0), math.radians(arm_dir * -24.0), 0.0)
         bpy.context.scene.collection.objects.link(lo)
         lo.parent = root
 
@@ -311,14 +312,15 @@ def build_background_dressing(
 ) -> list[bpy.types.Object]:
     """Add low-poly distant buildings & soft rolling backdrop blocks so the horizon never looks bare."""
     dom_60, sec_30, _ = _make_60_30_10(None, art_direction)
-    mat_bg = materials.make_weathered_stone(f"{prefix}_BG", materials._vary_hex(dom_60, 2), sec_30, bump_strength=0.18, scale=4.0, texture_keyword="stone")
     bm = bmesh.new()
     if is_urban:
+        mat_bg = materials.make_urban_concrete(f"{prefix}_BG", "#2F343D", variation_seed=1)
         for bx, by, bw, bd, bh in [
             (-36, 48, 16, 14, 34), (-14, 54, 18, 16, 42), (16, 52, 20, 14, 38), (38, 46, 16, 16, 29),
         ]:
             _box(bm, (bw, bd, bh), (bx, by, bh * 0.5))
     else:
+        mat_bg = materials.make_plaster_wall(f"{prefix}_BG", materials._vary_hex(dom_60, 2), variation_seed=2)
         # Secondary plaza buildings flanking midground/background + low perimeter wall
         for bx, by, bw, bd, bh in [
             (-26, 8, 11, 9, 7.2), (-29, 22, 14, 11, 8.8), (27, 10, 12, 10, 7.6), (30, 24, 13, 12, 9.2),

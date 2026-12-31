@@ -66,10 +66,10 @@ def setup_camera_rail(
             y = target_location[1] - math.cos(angle) * radius
             z = 2.4 - t * 0.25
         elif camera_hint in ("street_alley", "alley_hero"):
-            # Cinematic 3/4 street-level view down the urban alley showing flanking facades, lamps, wet road & characters
-            x = -2.2 + t * 1.4
-            y = -11.5 + t * 3.0
-            z = 2.6 + t * 0.3
+            # Centered slight 3/4 street canyon view showing BOTH left & right lit facades + dark wet road
+            x = -0.35 + t * 0.70
+            y = -11.5 + t * 2.8
+            z = 2.55 + t * 0.25
         elif camera_hint in ("hero_low_angle", "low_angle_hero"):
             # BAN dead-center 0 deg mugshot: true 20-32 deg 3/4 heroic angle revealing two building faces & raking shadows
             angle = math.radians(20.0 + angle_offset_deg + t * 14.0)
