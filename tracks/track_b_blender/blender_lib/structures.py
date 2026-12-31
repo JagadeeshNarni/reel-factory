@@ -50,10 +50,16 @@ def build_parametric_landmark(
     mat_dom_alt = materials.make_plaster_wall(f"{prefix}_Dom60Alt", dom_60, variation_seed=2)
     mat_sec = materials.make_weathered_stone(
         f"{prefix}_Sec30", sec_30, materials._vary_hex(sec_30, 5),
-        bump_strength=0.30, scale=6.0, roughness_base=0.76, ao_distance=1.4, ao_strength=0.62,
+        bump_strength=0.32, scale=6.5, roughness_base=0.80, ao_distance=1.4, ao_strength=0.65,
+        texture_keyword="stone_wall",
     )
-    mat_wood = materials.make_aged_wood(f"{prefix}_DoorWood")
-    mat_glow = materials.make_warm_interior_glow(f"{prefix}_InteriorGlow", "#E89B48", strength=2.8)
+    mat_wood = materials.make_aged_wood(f"{prefix}_DoorWood", "#3D281B", "#1F140D")
+    # Dark recessed interior niche shadow stone (ZERO flat peach/cream glowing boxes!)
+    mat_glow = materials.make_weathered_stone(
+        f"{prefix}_NicheRecess", "#241E1A", "#100D0B",
+        bump_strength=0.22, scale=8.0, roughness_base=0.88, ao_distance=1.2, ao_strength=0.72,
+        texture_keyword="stone_wall",
+    )
     mat_acc = materials.make_polished_gold(f"{prefix}_Accent10")
 
     bm_dom = bmesh.new()
@@ -79,11 +85,17 @@ def build_parametric_landmark(
             _box(bm_sec, (1.15 * s, 1.15 * s, 0.45 * s), (sx + px, -6.5 * s, z0 + 7.25 * s))
             _box(bm_sec, (1.15 * s, 1.15 * s, 0.45 * s), (sx + px, -6.5 * s, z0 + 0.22 * s))
 
-    # Portal frame + lintel + recessed wood doors + warm interior light bounce (NO dead black slab)
+    # Portal frame + lintel + deeply recessed paneled dark wood double-door (ZERO flat glowing box!)
     _box(bm_dom, (7.2 * s, 4.2 * s, 7.6 * s), (0.0, 4.2 * s, z0 + 3.8 * s))
     _box(bm_sec, (7.4 * s, 1.1 * s, 1.2 * s), (0.0, -6.2 * s, z0 + 7.0 * s))
-    _box(bm_door, (4.8 * s, 0.5 * s, 5.4 * s), (0.0, 1.6 * s, z0 + 2.7 * s))
-    _box(bm_glow, (3.2 * s, 0.2 * s, 4.2 * s), (0.0, 1.2 * s, z0 + 2.3 * s))
+    _box(bm_sec, (0.7 * s, 0.9 * s, 5.8 * s), (-2.6 * s, 1.4 * s, z0 + 2.9 * s))
+    _box(bm_sec, (0.7 * s, 0.9 * s, 5.8 * s), (2.6 * s, 1.4 * s, z0 + 2.9 * s))
+    _box(bm_sec, (6.0 * s, 1.0 * s, 0.7 * s), (0.0, 1.4 * s, z0 + 5.7 * s))
+    _box(bm_door, (4.6 * s, 0.45 * s, 5.4 * s), (0.0, 1.7 * s, z0 + 2.7 * s))
+    # Subtle vertical wood center seam & horizontal rail bars
+    _box(bm_glow, (0.14 * s, 0.52 * s, 5.4 * s), (0.0, 1.62 * s, z0 + 2.7 * s))
+    for rz in (1.4, 3.0, 4.4):
+        _box(bm_glow, (4.4 * s, 0.52 * s, 0.16 * s), (0.0, 1.62 * s, z0 + rz * s))
 
     # Deep overhanging cornice molding
     _box(bm_sec, (21.6 * s, 14.6 * s, 0.85 * s), (0.0, 0.0, z0 + 7.95 * s))
@@ -157,26 +169,28 @@ def build_urban_street_alley(
     art_direction: dict | None = None,
     wet_road: bool = True,
 ) -> list[bpy.types.Object]:
-    """Build a deep receding TWO-SIDED urban street canyon (>=85m) OPENING cleanly into the
-    night sky & distant horizon skyline (ZERO dead-end wall!)."""
+    """Build a deep receding TWO-SIDED urban street canyon (>=85m) with concrete & brick walls
+    (ZERO cobblestones!), BOTH sides lit, dark charcoal wet asphalt with puddle mask,
+    and distant city skyline silhouettes at the vanishing point."""
     dom_60, sec_30, acc_10 = _make_60_30_10(None, art_direction)
-    mat_wall_a = materials.make_weathered_stone(f"{prefix}_WallA", dom_60, materials._vary_hex(dom_60, 4), bump_strength=0.30, scale=7.0, roughness_base=0.76, texture_keyword="brick")
-    mat_wall_b = materials.make_weathered_stone(f"{prefix}_WallB", sec_30, materials._vary_hex(sec_30, 3), bump_strength=0.32, scale=8.0, roughness_base=0.78, texture_keyword="stone")
+    mat_wall_a = materials.make_urban_concrete(f"{prefix}_ConcreteA", "#3A4048", variation_seed=0)
+    mat_wall_b = materials.make_weathered_stone(f"{prefix}_BrickB", "#4A3A35", "#241C19", bump_strength=0.30, scale=8.0, roughness_base=0.78, texture_keyword="brick_wall")
+    mat_curb = materials.make_weathered_stone(f"{prefix}_Curb", "#2F343C", "#1B1E24", bump_strength=0.22, scale=8.0, roughness_base=0.82, texture_keyword="concrete_wall")
     mat_road = materials.make_asphalt(f"{prefix}_WetRoad", wet=wet_road)
-    mat_metal = materials.make_brushed_metal(f"{prefix}_Metal", "#2B3038", roughness=0.38)
-    mat_unlit = materials.make_weathered_stone(f"{prefix}_UnlitWin", "#171B22", "#0D1014", bump_strength=0.05, scale=4.0, roughness_base=0.14, texture_keyword=None)
-    mat_warm_win = materials.make_warm_interior_glow(f"{prefix}_WarmWin", "#F2A852", strength=4.2)
-    mat_cool_sign = materials.make_warm_interior_glow(f"{prefix}_SignCool", "#42C6E8", strength=5.5)
-    mat_acc_sign = materials.make_warm_interior_glow(f"{prefix}_SignAcc", acc_10, strength=5.8)
+    mat_metal = materials.make_brushed_metal(f"{prefix}_Metal", "#252930", roughness=0.40)
+    mat_unlit = materials.make_weathered_stone(f"{prefix}_UnlitWin", "#12161D", "#0A0C10", bump_strength=0.05, scale=4.0, roughness_base=0.12, texture_keyword=None)
+    mat_warm_win = materials.make_warm_interior_glow(f"{prefix}_WarmWin", "#E8A250", strength=3.4)
+    mat_cool_sign = materials.make_warm_interior_glow(f"{prefix}_SignCool", "#42BBE0", strength=4.2)
+    mat_acc_sign = materials.make_warm_interior_glow(f"{prefix}_SignAcc", acc_10, strength=4.6)
 
-    bm_a, bm_b, bm_road, bm_met, bm_un, bm_ww, bm_sc, bm_sa = (bmesh.new() for _ in range(8))
+    bm_a, bm_b, bm_curb, bm_road, bm_met, bm_un, bm_ww, bm_sc, bm_sa = (bmesh.new() for _ in range(9))
 
-    # Long dark charcoal wet asphalt roadway (90m) + raised sidewalks/curbs
+    # Dark charcoal wet asphalt roadway (96m) + raised concrete curbs/sidewalks
     _box(bm_road, (13.0, 96.0, 0.14), (0.0, 28.0, 0.07))
     for sx in (-8.4, 8.4):
-        _box(bm_b, (4.2, 96.0, 0.32), (sx, 28.0, 0.16))
+        _box(bm_curb, (4.2, 96.0, 0.32), (sx, 28.0, 0.16))
 
-    # Flanking multi-height facades receding deep into perspective (NO dead-end wall!)
+    # Flanking multi-height concrete & brick facades receding deep into perspective
     building_specs = [
         (-13.8, -6.0, 8.4, 11.0, 14.0, 0),
         (-14.2, 6.0, 9.0, 12.0, 22.0, 1),
@@ -192,13 +206,18 @@ def build_urban_street_alley(
     for bx, by, bw, bd, bh, side in building_specs:
         target_bm = bm_a if side == 0 else bm_b
         _box(target_bm, (bw, bd, bh), (bx, by, bh * 0.5))
-        _box(bm_b, (bw + 0.45, bd + 0.45, 0.65), (bx, by, bh + 0.32))
+        _box(bm_curb, (bw + 0.45, bd + 0.45, 0.65), (bx, by, bh + 0.32))
         face_x = bx + (bw * 0.5 if bx < 0 else -bw * 0.5)
         sign_dir = 1.0 if bx < 0 else -1.0
 
-        # Ground-floor storefront awning/canopy + framed dark shopfront
-        _box(bm_met, (1.4, bd * 0.86, 0.24), (face_x + sign_dir * 0.7, by, 3.3))
-        _box(bm_ww if int(by) % 2 == 0 else bm_un, (0.20, bd * 0.55, 2.5), (face_x + sign_dir * 0.08, by, 1.5))
+        # Ground-floor storefront awning + framed dark glass shopfront (NO solid cream rectangle!)
+        _box(bm_met, (1.45, bd * 0.86, 0.24), (face_x + sign_dir * 0.72, by, 3.3))
+        _box(bm_met, (0.28, bd * 0.60, 2.7), (face_x + sign_dir * 0.06, by, 1.55))
+        _box(bm_un, (0.18, bd * 0.54, 2.35), (face_x + sign_dir * 0.12, by, 1.55))
+        # Subtle warm interior strip inside dark shopfront glass
+        _box(bm_ww, (0.12, bd * 0.18, 0.22), (face_x + sign_dir * 0.16, by, 2.35))
+        for mx in (-0.18, 0.0, 0.18):
+            _box(bm_met, (0.24, 0.10, 2.45), (face_x + sign_dir * 0.18, by + mx * bd, 1.55))
 
         # Framed recessed windows with dark mullions & varied lit vs unlit panes
         rows = int(bh // 3.4)
@@ -220,13 +239,26 @@ def build_urban_street_alley(
             _box(bm_met, (1.2, 0.22, 0.22), (face_x + sign_dir * 0.55, by - 1.4, 8.0))
             _box(bm_met, (1.2, 0.22, 0.22), (face_x + sign_dir * 0.55, by - 1.4, 4.4))
 
-    # Overhead street utility cables across the canyon for authentic depth silhouette
+    # Overhead street utility cables across the canyon
     for cy in (2.0, 14.0, 28.0):
         _box(bm_met, (19.0, 0.08, 0.08), (0.0, cy, 9.2))
         _box(bm_met, (19.0, 0.07, 0.07), (0.0, cy + 1.8, 10.4))
 
-    # Streetlamps along the curbs with downward SPOT lights pooling clearly onto wet asphalt & characters
-    lamp_positions = [(-6.4, -2.0), (6.4, 2.5), (-6.4, 13.0), (6.4, 18.0), (-6.4, 30.0)]
+    # Distant city skyline silhouettes with tiny scattered window dots closing the horizon cleanly
+    for sx, sy, sw, sd, sh in [
+        (-8.0, 88.0, 11.0, 10.0, 32.0),
+        (1.5, 96.0, 13.0, 12.0, 44.0),
+        (11.0, 86.0, 10.0, 10.0, 28.0),
+        (-16.0, 92.0, 12.0, 12.0, 38.0),
+    ]:
+        _box(bm_a, (sw, sd, sh), (sx, sy, sh * 0.5))
+        for wr in range(3, int(sh // 4.5)):
+            for wx in (-2.5, 0.5, 3.0):
+                if (wr + int(abs(sx + wx))) % 2 == 0:
+                    _box(bm_ww, (0.7, 0.2, 0.8), (sx + wx, sy - sd * 0.51, wr * 4.2))
+
+    # Streetlamps along BOTH curbs lighting BOTH left and right facades + dark asphalt pools
+    lamp_positions = [(-6.4, -2.0), (6.4, -1.0), (-6.4, 11.5), (6.4, 13.0), (-6.4, 28.0), (6.4, 29.0)]
     root = bpy.data.objects.new(prefix, None)
     root.location = location
     bpy.context.scene.collection.objects.link(root)
@@ -238,21 +270,22 @@ def build_urban_street_alley(
         _box(bm_ww, (0.58, 0.36, 0.20), (lx + arm_dir * 1.55, ly, 5.32))
 
         ld = bpy.data.lights.new(f"{prefix}_LampSpot_{idx}", type="SPOT")
-        ld.energy = 2600.0 if idx < 2 else 1800.0
-        ld.color = (1.0, 0.72, 0.36) if idx % 2 == 0 else (0.45, 0.84, 1.0)
-        ld.spot_size = math.radians(82.0)
-        ld.spot_blend = 0.55
-        ld.shadow_soft_size = 0.45
+        ld.energy = 1650.0 if idx < 2 else 1200.0
+        ld.color = (1.0, 0.74, 0.42) if idx % 2 == 0 else (0.48, 0.82, 1.0)
+        ld.spot_size = math.radians(88.0)
+        ld.spot_blend = 0.60
+        ld.shadow_soft_size = 0.5
         lo = bpy.data.objects.new(f"{prefix}_LampSpot_{idx}", ld)
         lo.location = (lx + arm_dir * 1.55, ly, 5.1)
-        lo.rotation_euler = (math.radians(8.0), math.radians(arm_dir * 12.0), 0.0)
+        lo.rotation_euler = (math.radians(8.0), math.radians(arm_dir * -28.0), 0.0)
         bpy.context.scene.collection.objects.link(lo)
         lo.parent = root
 
     objs: list[bpy.types.Object] = [root]
     for label, bm, mat, bev in (
-        ("WallA", bm_a, mat_wall_a, 0.05),
-        ("WallB", bm_b, mat_wall_b, 0.05),
+        ("ConcreteA", bm_a, mat_wall_a, 0.05),
+        ("BrickB", bm_b, mat_wall_b, 0.05),
+        ("Curb", bm_curb, mat_curb, 0.03),
         ("Road", bm_road, mat_road, 0.0),
         ("Metal", bm_met, mat_metal, 0.02),
         ("UnlitWin", bm_un, mat_unlit, 0.0),

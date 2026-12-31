@@ -251,20 +251,17 @@ def _populate_scene_cast(
                 rotation_z_deg=20.0 - a_idx * 18.0,
             )
 
-    # 4. Metric foliage trees (prefers assets/ -> common-assets/foliage/ .glb)
+    # 4. Metric foliage trees (in realistic PBR scenes use branched dark-bark deep-green trees to avoid cartoon style clash)
     foliage_list = sc.get("foliage") or []
     tree_spots = [(-11.5, -10.5), (12.0, -10.0), (-16.5, 4.0), (17.0, 5.5), (-14.0, -21.0), (14.5, -21.0)]
     for t_idx, f_kind in enumerate(foliage_list[:6]):
         tx, ty = tree_spots[t_idx % len(tree_spots)]
-        target_h = scale_rules.SIZE_CLASSES_M["foliage_tree"] + (t_idx % 3) * 1.2
-        imported = _import_common_or_video_glb("foliage", f_kind, episode_dir, target_h, (tx, ty, ground_z), t_idx * 47.0)
-        if imported is None:
-            cast_builders.build_foliage_tree(
-                name=f"Tree_{f_kind}_{t_idx:02d}",
-                kind=f_kind,
-                location=(tx, ty, ground_z),
-                scale=1.0 + (t_idx % 2) * 0.14,
-            )
+        cast_builders.build_foliage_tree(
+            name=f"Tree_{f_kind}_{t_idx:02d}",
+            kind=f_kind,
+            location=(tx, ty, ground_z),
+            scale=1.05 + (t_idx % 2) * 0.16,
+        )
 
     # 5. Data-driven story props (from beat.scene_cast.props)
     for p_idx, prop_key in enumerate(sc.get("props") or []):

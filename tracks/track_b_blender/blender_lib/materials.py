@@ -67,13 +67,15 @@ def _wire_crevice_ao(
 
 
 def _find_cached_pbr_texture(keyword: str) -> dict[str, Path] | None:
-    """Look for cached Poly Haven CC0 PBR texture sets in common-assets/env/textures/."""
+    """Look for distinct Poly Haven CC0 PBR texture sets in common-assets/env/textures/.
+    Prioritizes EXACT folder match so cobblestone is never reused on walls or skyscrapers."""
     tex_root = _REPO_ROOT / "common-assets" / "env" / "textures"
     if not tex_root.is_dir():
         return None
-    for sub in sorted(tex_root.iterdir()):
-        if not sub.is_dir() or keyword not in sub.name.lower():
-            continue
+    dirs = [d for d in sorted(tex_root.iterdir()) if d.is_dir()]
+    exact = [d for d in dirs if d.name.lower() == keyword.lower()]
+    partial = [d for d in dirs if keyword.lower() in d.name.lower() and d not in exact]
+    for sub in exact + partial:
         files = list(sub.glob("*.jpg")) + list(sub.glob("*.png"))
         found: dict[str, Path] = {}
         for f in files:
@@ -227,12 +229,26 @@ def make_plaster_wall(
     base_hex: str = "#DDD3BE",
     variation_seed: int = 0,
 ) -> bpy.types.Material:
-    """Cohesive architectural plaster/sandstone wall with +/- 6% variation & AO crevice depth."""
+    """Distinct weathered plaster/sandstone wall (uses plastered_wall, NOT floor cobblestone)."""
     c_a = _vary_hex(base_hex, variation_seed)
     c_b = _vary_hex(base_hex, variation_seed + 3)
     return make_weathered_stone(
-        name, c_a, c_b, bump_strength=0.18, scale=9.0,
-        roughness_base=0.72, ao_distance=1.3, ao_strength=0.58, texture_keyword="stone",
+        name, c_a, c_b, bump_strength=0.22, scale=8.5,
+        roughness_base=0.78, ao_distance=1.35, ao_strength=0.60, texture_keyword="plastered_wall",
+    )
+
+
+def make_urban_concrete(
+    name: str = "UrbanConcrete",
+    base_hex: str = "#3B4048",
+    variation_seed: int = 0,
+) -> bpy.types.Material:
+    """Distinct dark weathered concrete wall for modern/night buildings (NEVER cobblestone)."""
+    c_a = _vary_hex(base_hex, variation_seed)
+    c_b = _vary_hex(base_hex, variation_seed + 4)
+    return make_weathered_stone(
+        name, c_a, c_b, bump_strength=0.26, scale=7.5,
+        roughness_base=0.74, ao_distance=1.35, ao_strength=0.62, texture_keyword="concrete_wall",
     )
 
 
@@ -309,16 +325,16 @@ def make_asphalt(name: str = "Asphalt", wet: bool = False) -> bpy.types.Material
     puddle.inputs["Roughness"].default_value = 0.55
 
     col_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    col_ramp.color_ramp.elements[0].position = 0.28
-    col_ramp.color_ramp.elements[0].color = hex_to_rgba("#0B0D10")
-    col_ramp.color_ramp.elements[1].position = 0.78
-    col_ramp.color_ramp.elements[1].color = hex_to_rgba("#1C1F24")
+    col_ramp.color_ramp.elements[0].position = 0.25
+    col_ramp.color_ramp.elements[0].color = hex_to_rgba("#060709")
+    col_ramp.color_ramp.elements[1].position = 0.80
+    col_ramp.color_ramp.elements[1].color = hex_to_rgba("#12151B")
 
     r_ramp = nt.nodes.new("ShaderNodeValToRGB")
-    r_ramp.color_ramp.elements[0].position = 0.36
-    r_ramp.color_ramp.elements[0].color = (0.05, 0.05, 0.05, 1.0) if wet else (0.65, 0.65, 0.65, 1.0)
-    r_ramp.color_ramp.elements[1].position = 0.66
-    r_ramp.color_ramp.elements[1].color = (0.68, 0.68, 0.68, 1.0) if wet else (0.88, 0.88, 0.88, 1.0)
+    r_ramp.color_ramp.elements[0].position = 0.42
+    r_ramp.color_ramp.elements[0].color = (0.06, 0.06, 0.06, 1.0) if wet else (0.70, 0.70, 0.70, 1.0)
+    r_ramp.color_ramp.elements[1].position = 0.62
+    r_ramp.color_ramp.elements[1].color = (0.72, 0.72, 0.72, 1.0) if wet else (0.90, 0.90, 0.90, 1.0)
 
     bump = nt.nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.32
@@ -333,10 +349,10 @@ def make_asphalt(name: str = "Asphalt", wet: bool = False) -> bpy.types.Material
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     _wire_crevice_ao(nt, bsdf, col_ramp.outputs["Color"], ao_distance=0.9, ao_strength=0.45)
-    bsdf.inputs["Metallic"].default_value = 0.02
+    bsdf.inputs["Metallic"].default_value = 0.01
     if wet and "Coat Weight" in bsdf.inputs:
-        bsdf.inputs["Coat Weight"].default_value = 0.25
-        bsdf.inputs["Coat Roughness"].default_value = 0.08
+        bsdf.inputs["Coat Weight"].default_value = 0.08
+        bsdf.inputs["Coat Roughness"].default_value = 0.14
     return mat
 
 

@@ -25,6 +25,12 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
    - **FAIL** if an outdoor/story scene has zero human/prop/foliage life or a bare flat ground slab cutting straight into empty sky.
    - **FAIL** if an urban street/alley camera points directly into a blank dead-end wall with no sky or vanishing point.
    - **FAIL** if wet asphalt renders pale brown/tan instead of dark charcoal textured road with realistic puddle roughness reflections.
+10. **v4.4 Style Coherence, Connected Anatomy & Distinct PBR Rules:**
+    - **FAIL** if the same floor cobblestone texture is reused on walls, trim, or modern urban buildings.
+    - **FAIL** if characters have detached/floating cylinder arms or rigid identical bowling-pin stances.
+    - **FAIL** if a realistic PBR scene contains a clashing pastel cartoon tree/prop.
+    - **FAIL** if doors, windows, or storefronts are flat solid glowing rectangles without frames/depth.
+    - **FAIL** if one entire side of a night street is a blank unlit cliff.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.
