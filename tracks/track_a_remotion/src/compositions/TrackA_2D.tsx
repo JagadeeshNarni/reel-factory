@@ -60,6 +60,9 @@ export const Beat2DStage: React.FC<{
     );
   }
 
+  const shadowOp = manifest.art_direction?.render_2d?.subject_shadow_opacity ?? 0.35;
+  const bgDim = manifest.art_direction?.render_2d?.background_dim_factor ?? 0.12;
+
   return (
     <AbsoluteFill
       style={{
@@ -67,6 +70,17 @@ export const Beat2DStage: React.FC<{
         overflow: 'hidden',
       }}
     >
+      {/* Dynamic background dim layer for crisp foreground subject separation */}
+      {bgDim > 0 && (
+        <div
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: `rgba(0, 0, 0, ${bgDim})`,
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       {/* Responsive subject stage inside format-specific safe zone */}
       <div
         style={{
@@ -78,6 +92,7 @@ export const Beat2DStage: React.FC<{
           borderRadius: 48,
           backgroundColor: 'rgba(255, 255, 255, 0.22)',
           border: `3px solid ${palette.secondary}33`,
+          boxShadow: `0 18px 46px rgba(0, 0, 0, ${shadowOp})`,
           transform: `translateX(${camPanX}px) scale(${camScale})`,
           display: 'flex',
           flexDirection: isLandscape ? 'row' : 'column',

@@ -13,7 +13,8 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
 3. **Cloned Blank Characters / Single-Color Buildings:** FAIL if characters are identical blank monochrome figures or surrounding buildings are uniform single-color boxes instead of data-driven varied palettes (`cast_builders.py`, `materials.py`).
 4. **Top-of-Screen HUD Pills or Badges:** FAIL if ANY top pills, counters, or part badges appear on the frame (v4.0 is clean cinema + bottom subtitles ONLY).
 5. **Missing Story Props / Top-Down Layout Map:** FAIL if requested props/held items (`props.py`) are missing, or if real-world layout beats lack draped satellite `ground_ortho.png` + OSM layout (`osm_layout.py`) or `MapRouteScene.tsx`.
-6. **Subtitles & Output Contract:** Crisp bottom subtitles inside safe zone, zero em-dashes, exact target script, and `packager.py` outputs **strictly `output/<id>.mp4` + `output/<id>.txt` ONLY** (zero `.md` file).
+6. **Subtitles & Output Contract:** Crisp bottom subtitles inside safe zone (`>= 4.5:1` WCAG AA contrast), zero em-dashes, exact target script, and `packager.py` outputs **strictly `output/<id>.mp4` + `output/<id>.txt` ONLY** (zero `.md` file).
+7. **0.5-Second Subject Visibility & Clarity (v4.1):** Can a viewer on a phone screen immediately distinguish EVERY human, costume/prop, and focal structure within 0.5 seconds? Do subjects clearly separate in brightness/color from the wall, ground, foliage, or sky behind them? FAIL QA if any beat fails `analyze_frame_visibility` (too dark/crushed, washed out, or muddy/low contrast), adjust rim/fill lighting, palette contrast, or camera distance, and re-verify.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.

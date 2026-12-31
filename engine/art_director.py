@@ -139,6 +139,48 @@ def enforce_wcag_map_labels(
     return map_style.model_copy(update={"label_text_color": text_color}), ratio
 
 
+def enforce_figure_ground_separation(
+    palette: ArtPaletteSpec,
+    min_delta: float = 0.25,
+) -> tuple[ArtPaletteSpec, float]:
+    """Ensure character_tones & hero_structure_tones separate clearly from environment_tones.
+
+    Prevents humans, props, and structures from camouflaging into ground/walls/dark skies.
+    """
+    if not palette.environment_tones:
+        return palette, 1.0
+    env_lums = [_relative_luminance(c) for c in palette.environment_tones]
+    avg_env = sum(env_lums) / len(env_lums)
+
+    def _separate(colors: list[str], push_sat: float = 0.10) -> list[str]:
+        out: list[str] = []
+        for hx in colors:
+            lum = _relative_luminance(hx)
+            if abs(lum - avg_env) < min_delta:
+                h, s, v = colorsys.rgb_to_hsv(*[c / 255.0 for c in _hex_to_rgb(hx)])
+                # Lift dark subjects on dark/mid backgrounds; deepen subjects on bright backgrounds
+                if avg_env < 0.45:
+                    v = min(0.95, max(0.68, v + 0.34))
+                    s = min(0.85, s + push_sat)
+                else:
+                    v = max(0.16, min(0.38, v - 0.30))
+                    s = min(0.88, s + push_sat)
+                out.append(_hsv_to_hex(h, s, v))
+            else:
+                out.append(hx)
+        return out
+
+    new_chars = _separate(palette.character_tones, push_sat=0.10)
+    hero_src = palette.hero_structure_tones or [palette.primary, palette.secondary, palette.accent]
+    new_hero = _separate(hero_src, push_sat=0.06)
+
+    char_lums = [_relative_luminance(c) for c in new_chars] or [avg_env]
+    best_delta = round(max(abs(l - avg_env) for l in char_lums), 3)
+    return palette.model_copy(
+        update={"character_tones": new_chars, "hero_structure_tones": new_hero}
+    ), best_delta
+
+
 def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]:
     """Extract dominant & accent hex colors from workspace/<id>/refs/ using Pillow."""
     ep_dir = ensure_episode_workspace(episode_id)
@@ -481,6 +523,7 @@ def generate_art_direction(
                 background_light=derived["bg_light"],
                 environment_tones=env_tones,
                 character_tones=derived["char_tones"],
+                hero_structure_tones=[primary, secondary, accent],
                 danger_or_vfx_accent=derived["vfx_accent"],
             ),
             typography=TypographySpec(
@@ -496,6 +539,8 @@ def generate_art_direction(
             render_2d=Render2DSpec(
                 surface_texture=derived["texture"],
                 stroke_style=derived["stroke"],
+                subject_shadow_opacity=0.42 if derived["is_night"] else 0.30,
+                background_dim_factor=0.18 if derived["is_night"] else 0.08,
                 motion_feel=derived["motion"],
                 spring_damping=derived["damping"],
                 transition_style=derived["transition"],
@@ -507,7 +552,11 @@ def generate_art_direction(
                 sun_color_hex=derived["sun_hex"],
                 sun_intensity=derived["sun_int"],
                 ambient_fill_hex=derived["amb_hex"],
+                ambient_fill_strength=0.68 if derived["is_night"] else 0.45,
+                rim_light_color_hex=accent if derived["is_night"] else derived["sun_hex"],
+                rim_light_intensity=3.6 if derived["is_night"] else 2.0,
                 fog_density=derived["fog_den"],
+                fog_start_m=28.0 if derived["is_night"] else 40.0,
                 fog_color_hex=derived["fog_hex"],
                 agx_look=derived["agx_look"],
                 exposure=max(exp_min, min(exp_max, derived["exp"])),
@@ -528,10 +577,14 @@ def generate_art_direction(
             ),
         )
 
+    min_fg_delta = float(
+        (guardrails.get("visibility") or {}).get("min_figure_ground_luminance_delta", 0.25)
+    )
+    pal_sep, fg_delta = enforce_figure_ground_separation(spec.palette, min_delta=min_fg_delta)
     typo, typo_report = enforce_wcag_typography(spec.typography, min_ratio=min_sub_c, max_opacity=max_op)
     map_style, map_ratio = enforce_wcag_map_labels(spec.map_style, min_ratio=min_map_c)
-    spec = spec.model_copy(update={"typography": typo, "map_style": map_style})
-    report = {**typo_report, "map_label_contrast": map_ratio}
+    spec = spec.model_copy(update={"palette": pal_sep, "typography": typo, "map_style": map_style})
+    report = {**typo_report, "map_label_contrast": map_ratio, "figure_ground_delta": fg_delta}
 
     if save:
         ep_dir = ensure_episode_workspace(episode_id)

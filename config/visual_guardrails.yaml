@@ -7,6 +7,14 @@ accessibility:
   auto_adjust_backing_opacity_step: 0.1
   max_backing_opacity: 0.92
 
+visibility:
+  min_figure_ground_luminance_delta: 0.25
+  min_frame_mean_luminance: 0.14
+  max_frame_mean_luminance: 0.88
+  max_near_black_ratio: 0.55
+  max_clipped_white_ratio: 0.25
+  min_luminance_spread_std: 0.08
+
 typography:
   allowed_google_fonts:
     - "Inter"
@@ -40,8 +48,8 @@ blender_agx:
     - "AgX - High Contrast"
     - "AgX - Punchy"
   exposure_bounds:
-    min: -1.0
-    max: 0.5
+    min: -0.6
+    max: 0.4
   default_eevee_samples: 24
   bloom_threshold_bounds:
     min: 0.8

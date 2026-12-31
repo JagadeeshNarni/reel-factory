@@ -323,10 +323,20 @@ def _build_default_beat_scene(
         beat_override=beat_override,
     )
     if not is_indoor and float(r3d.get("sun_elevation_deg", 32.0)) > 16.0:
-        lighting.setup_studio_lighting(art_direction=art_dir, beat_override=beat_override)
-    elif art_dir:
-        # Dramatic nocturnal/low-sun rim & fill accents from art_direction
-        lighting.setup_studio_lighting(art_direction=art_dir, beat_override=beat_override)
+        lighting.setup_studio_lighting(
+            art_direction=art_dir,
+            beat_override=beat_override,
+            exterior_scale=not is_indoor,
+            subject_target=(0.0, 0.0, 9.0),
+        )
+    else:
+        # Mandatory subject-separation rim/fill rig even in night/moody/firelit scenes
+        lighting.setup_studio_lighting(
+            art_direction=art_dir,
+            beat_override=beat_override,
+            exterior_scale=not is_indoor,
+            subject_target=(0.0, 0.0, 1.5 if is_indoor else 8.0),
+        )
 
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:

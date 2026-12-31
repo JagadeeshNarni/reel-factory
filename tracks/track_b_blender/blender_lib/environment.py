@@ -123,7 +123,7 @@ def setup_sky_and_atmosphere(
         c_high = _hex_to_rgb01(amb_hex) if amb_hex else (0.06, 0.10, 0.20)
         ramp.color_ramp.elements[0].color = (*c_low, 1.0)
         ramp.color_ramp.elements[1].color = (*c_high, 1.0)
-        bg.inputs["Strength"].default_value = max(0.55, strength * 2.4)
+        bg.inputs["Strength"].default_value = max(0.90, strength * 4.2)
         nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
         nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])

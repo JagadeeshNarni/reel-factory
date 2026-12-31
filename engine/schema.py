@@ -46,6 +46,7 @@ class ArtPaletteSpec(BaseModel):
     background_light: str
     environment_tones: list[str] = Field(default_factory=list)
     character_tones: list[str] = Field(default_factory=list)
+    hero_structure_tones: list[str] = Field(default_factory=list)
     danger_or_vfx_accent: str
 
 
@@ -63,6 +64,8 @@ class TypographySpec(BaseModel):
 class Render2DSpec(BaseModel):
     surface_texture: Literal["none", "paper", "fabric", "film_grain", "halftone", "grid"] = "none"
     stroke_style: Literal["none", "solid", "dashed", "ink_rough"] = "none"
+    subject_shadow_opacity: float = Field(default=0.35, ge=0.0, le=0.85)
+    background_dim_factor: float = Field(default=0.12, ge=0.0, le=0.65)
     motion_feel: Literal["snappy", "cinematic_slow", "energetic", "suspenseful"] = "cinematic_slow"
     spring_damping: float = Field(default=16.0, ge=6.0, le=40.0)
     transition_style: Literal["cut", "crossfade", "wipe", "zoom_match"] = "crossfade"
@@ -75,7 +78,11 @@ class Render3DSpec(BaseModel):
     sun_color_hex: str
     sun_intensity: float = Field(default=2.8, ge=0.0, le=20.0)
     ambient_fill_hex: str
+    ambient_fill_strength: float = Field(default=0.45, ge=0.1, le=2.0)
+    rim_light_color_hex: str = "#DCE8FF"
+    rim_light_intensity: float = Field(default=2.4, ge=0.2, le=8.0)
     fog_density: float = Field(default=0.008, ge=0.0, le=0.2)
+    fog_start_m: float = Field(default=24.0, ge=4.0, le=200.0)
     fog_color_hex: str
     agx_look: Literal[
         "AgX - Base Contrast",
@@ -83,7 +90,7 @@ class Render3DSpec(BaseModel):
         "AgX - High Contrast",
         "AgX - Punchy",
     ] = "AgX - Medium High Contrast"
-    exposure: float = Field(default=-0.18, ge=-1.0, le=0.5)
+    exposure: float = Field(default=-0.18, ge=-0.6, le=0.4)
     vignette_strength: float = Field(default=0.22, ge=0.0, le=1.0)
     bloom_threshold: float = Field(default=1.8, ge=0.8, le=4.0)
     camera_lens_mm: float = Field(default=35.0, ge=14.0, le=120.0)
@@ -276,6 +283,7 @@ class Beat(BaseModel):
     scene_cast: SceneCast | None = None
     palette_override: dict[str, str] | None = None
     visual_override: BeatVisualOverride | None = None
+    allow_dark_silhouette: bool = False
     puppet_pose: dict[str, Any] | None = None
     svg_icon: str | None = None
     render_track: Literal["track_a_2d", "track_b_3d"] | None = None

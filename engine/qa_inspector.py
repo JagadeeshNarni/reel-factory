@@ -94,6 +94,55 @@ def audit_anti_primitive_rules(manifest) -> list[str]:
     return flags
 
 
+def analyze_frame_visibility(
+    image_path: Path,
+    allow_dark_silhouette: bool = False,
+    guardrails: dict | None = None,
+) -> dict[str, object]:
+    """Automated visibility metrics on a rendered still (crushed dark / washed out / muddy)."""
+    cfg = (guardrails or load_yaml("visual_guardrails.yaml")).get("visibility") or {}
+    min_mean = float(cfg.get("min_frame_mean_luminance", 0.14))
+    max_mean = float(cfg.get("max_frame_mean_luminance", 0.88))
+    max_black = float(cfg.get("max_near_black_ratio", 0.55))
+    max_white = float(cfg.get("max_clipped_white_ratio", 0.25))
+    min_std = float(cfg.get("min_luminance_spread_std", 0.08))
+
+    with Image.open(image_path) as im:
+        gray = im.convert("L").resize((240, 240))
+        pixels = list(gray.getdata())
+
+    n = max(1, len(pixels))
+    lums = [p / 255.0 for p in pixels]
+    mean_l = sum(lums) / n
+    var_l = sum((x - mean_l) ** 2 for x in lums) / n
+    std_l = math.sqrt(var_l)
+    near_black_ratio = sum(1 for x in lums if x < 0.06) / n
+    clipped_white_ratio = sum(1 for x in lums if x > 0.96) / n
+
+    flags: list[str] = []
+    if not allow_dark_silhouette:
+        if mean_l < min_mean:
+            flags.append(f"too-dark / crushed frame (mean_luminance={mean_l:.3f} < {min_mean})")
+        if near_black_ratio > max_black:
+            flags.append(f"crushed near-black pixels ({near_black_ratio*100:.1f}% > {max_black*100:.0f}%)")
+    if mean_l > max_mean:
+        flags.append(f"washed-out / overexposed frame (mean_luminance={mean_l:.3f} > {max_mean})")
+    if clipped_white_ratio > max_white:
+        flags.append(f"clipped white pixels ({clipped_white_ratio*100:.1f}% > {max_white*100:.0f}%)")
+    if std_l < min_std:
+        flags.append(f"low-contrast / muddy frame (luminance_std={std_l:.3f} < {min_std})")
+
+    return {
+        "image": str(image_path),
+        "mean_luminance": round(mean_l, 3),
+        "luminance_std": round(std_l, 3),
+        "near_black_ratio": round(near_black_ratio, 3),
+        "clipped_white_ratio": round(clipped_white_ratio, 3),
+        "flags": flags,
+        "passed": len(flags) == 0,
+    }
+
+
 def run_qa_inspection(
     episode_id: str,
     beat_index: int | None = None,
@@ -194,6 +243,18 @@ def run_qa_inspection(
     sync_to_active_episode(episode_id)
 
     anti_primitive_flags = audit_anti_primitive_rules(manifest)
+    visibility_reports: list[dict[str, object]] = []
+    for beat in manifest.beats:
+        still_path = stills_dir / f"beat_{beat.index:02d}_still.png"
+        if still_path.exists():
+            vis = analyze_frame_visibility(
+                still_path,
+                allow_dark_silhouette=bool(getattr(beat, "allow_dark_silhouette", False)),
+                guardrails=styles_cfg,
+            )
+            visibility_reports.append({"beat": beat.index, **vis})
+            for vf in vis["flags"]:  # type: ignore[index]
+                anti_primitive_flags.append(f"beat_{beat.index:02d}_visibility: {vf}")
     # Also incorporate Blender metric scale audits (character <= 2.2m & <= 15% tall landmark height)
     for audit_file in sorted(ep_dir.glob("scale_audit_beat_*.json")):
         try:
@@ -213,6 +274,7 @@ def run_qa_inspection(
         "beats_inspected": len(rendered_tiles),
         "safe_zone_guides": f"{manifest.format} subject + caption zones",
         "anti_primitive_flags": anti_primitive_flags,
+        "visibility_reports": visibility_reports,
         "status": "passed" if not anti_primitive_flags else "needs_review",
     }
     (ep_dir / "qa_log.json").write_text(json.dumps(qa_log, indent=2), encoding="utf-8")
