@@ -9,7 +9,7 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {CaptionBar} from '../components/CaptionBar';
-import {FeltFilter} from '../components/FeltFilter';
+import {SurfaceFilter} from '../components/SurfaceFilter';
 import {MapRouteScene} from '../components/MapRouteScene';
 import {PuppetRig} from '../components/PuppetRig';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
@@ -50,7 +50,12 @@ export const Beat2DStage: React.FC<{
   if (routeSpec) {
     return (
       <AbsoluteFill>
-        <MapRouteScene mapSpec={routeSpec} palette={palette} fontFamily={fonts.display} />
+        <MapRouteScene
+          mapSpec={routeSpec}
+          palette={palette}
+          fontFamily={fonts.display}
+          mapStyle={manifest.art_direction?.map_style}
+        />
       </AbsoluteFill>
     );
   }
@@ -87,13 +92,23 @@ export const Beat2DStage: React.FC<{
           <PuppetRig
             pose={beat.puppet_pose}
             palette={palette}
-            useFelt={manifest.use_felt_filter}
+            useFelt={
+              (beat.visual_override?.surface_texture ??
+                manifest.art_direction?.render_2d?.surface_texture ??
+                'none') === 'fabric' ||
+              Boolean(manifest.use_felt_filter)
+            }
           />
         ) : (
           <SvgLayer
             icon={beat.svg_icon}
             palette={palette}
-            useFelt={manifest.use_felt_filter}
+            useFelt={
+              (beat.visual_override?.surface_texture ??
+                manifest.art_direction?.render_2d?.surface_texture ??
+                'none') === 'fabric' ||
+              Boolean(manifest.use_felt_filter)
+            }
           />
         )}
 
@@ -123,10 +138,19 @@ export const Beat2DStage: React.FC<{
 export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({manifest, captions}) => {
   const {fps} = useVideoConfig();
   const fonts = getFontStack(manifest.language);
+  const surfaceTexture =
+    manifest.art_direction?.render_2d?.surface_texture ??
+    (manifest.use_felt_filter ? 'fabric' : 'none');
 
   return (
     <AbsoluteFill style={{backgroundColor: manifest.palette.background}}>
-      {manifest.use_felt_filter && <FeltFilter />}
+      <SurfaceFilter
+        texture={surfaceTexture}
+        accentColor={manifest.art_direction?.palette.accent || manifest.palette.accent}
+        lightingColor={
+          manifest.art_direction?.palette.background_light || manifest.palette.background
+        }
+      />
 
       {manifest.beats.map((beat) => {
         const from = Math.max(0, Math.round(beat.start_sec * fps));
@@ -147,7 +171,12 @@ export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({manifest, captions}) =>
       )}
 
       {/* v4.0 Clean Cinematic Frame: bottom subtitles ONLY (show_top_hud = false globally) */}
-      <CaptionBar captions={captions} palette={manifest.palette} fontFamily={fonts.body} />
+      <CaptionBar
+        captions={captions}
+        palette={manifest.palette}
+        fontFamily={fonts.body}
+        typography={manifest.art_direction?.typography}
+      />
       <SafeZoneDebug enabled={manifest.debug_safe_zones} />
     </AbsoluteFill>
   );

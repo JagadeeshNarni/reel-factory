@@ -235,12 +235,46 @@ def _render_companion_txt(
         chapters.append(f"{_format_chapter_ts(b.start_sec)} {b.on_screen_pill or f'Part {b.index}'}")
 
     asset_sources: list[str] = []
-    for group in ("humans", "animals", "foliage", "hero_props"):
-        for k, info in (cast_manifest.get(group) or {}).items():
-            if isinstance(info, dict):
-                asset_sources.append(f"  - {group}/{k}: {info.get('source')} ({info.get('path') or 'procedural'})")
+    res_log_path = ensure_episode_workspace(manifest.episode_id) / "asset_resolution_log.json"
+    if res_log_path.is_file():
+        try:
+            res_log = json.loads(res_log_path.read_text(encoding="utf-8"))
+            summary = res_log.get("summary") or {}
+            asset_sources.append(
+                f"  Summary: reused_common_assets={summary.get('reused_common_assets', 0)}, "
+                f"video_assets_override={summary.get('video_assets_override', 0)}, "
+                f"generated={summary.get('generated', 0)}, "
+                f"procedural_fallback={summary.get('procedural_fallback', 0)}"
+            )
+            for d in res_log.get("decisions") or []:
+                note = d.get("skipped_common_asset_reason") or d.get("fit_note") or ""
+                asset_sources.append(
+                    f"  - [{d.get('source')}] {d.get('category')}/{d.get('query')} "
+                    f"(fit={d.get('fit_score', 0):.2f}) {note}"
+                )
+        except Exception:
+            pass
+    if not asset_sources:
+        for group in ("humans", "animals", "foliage", "hero_props"):
+            for k, info in (cast_manifest.get(group) or {}).items():
+                if isinstance(info, dict):
+                    asset_sources.append(f"  - {group}/{k}: {info.get('source')} ({info.get('path') or 'procedural'})")
     if not asset_sources:
         asset_sources = ["  - Procedural & common-assets/ defaults"]
+
+    art_dir_txt = "Not set (legacy)"
+    if manifest.art_direction is not None:
+        ad = manifest.art_direction
+        art_dir_txt = (
+            f"Treatment    : {ad.visual_treatment}\n"
+            f"Source       : {ad.source}\n"
+            f"Palette      : primary={ad.palette.primary}, secondary={ad.palette.secondary}, accent={ad.palette.accent}\n"
+            f"Typography   : display={ad.typography.display_font}, subtitle={ad.typography.subtitle_font} "
+            f"(text={ad.typography.subtitle_text_color}, highlight={ad.typography.subtitle_highlight_color}, bg={ad.typography.subtitle_bg_color}@{ad.typography.subtitle_bg_opacity})\n"
+            f"Render 2D/3D : texture={ad.render_2d.surface_texture}, motion={ad.render_2d.motion_feel} | "
+            f"agx={ad.render_3d.agx_look}, exp={ad.render_3d.exposure}, finish={ad.render_3d.material_finish}\n"
+            f"Map Style    : {ad.map_style.tile_style} (route={ad.map_style.route_line_color}, pin={ad.map_style.pin_color})"
+        )
 
     chapters_txt = (
         "\n--- Auto-Generated Chapters ---\n" + "\n".join(chapters) + "\n"
@@ -312,7 +346,10 @@ Language & Captions : {yt.language_and_captions}
 --- Beat & Scene Cast Timeline ---
 {chr(10).join(beat_lines)}
 
---- Resolved Assets (assets/ vs common-assets/) ---
+--- Art Direction (v4.1 Dynamic) ---
+{art_dir_txt}
+
+--- Resolved Assets (assets/ vs common-assets/ Smart Reuse) ---
 {chr(10).join(asset_sources)}
 
 --- QA Log ---

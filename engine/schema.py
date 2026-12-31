@@ -38,6 +38,110 @@ SeriesApprovalStatus = Literal[
 ]
 
 
+class ArtPaletteSpec(BaseModel):
+    primary: str
+    secondary: str
+    accent: str
+    background_dark: str
+    background_light: str
+    environment_tones: list[str] = Field(default_factory=list)
+    character_tones: list[str] = Field(default_factory=list)
+    danger_or_vfx_accent: str
+
+
+class TypographySpec(BaseModel):
+    display_font: str
+    subtitle_font: str
+    subtitle_text_color: str
+    subtitle_highlight_color: str
+    subtitle_bg_color: str
+    subtitle_bg_opacity: float = Field(default=0.72, ge=0.0, le=1.0)
+    subtitle_stroke_color: str
+    subtitle_weight: int = Field(default=700, ge=400, le=900)
+
+
+class Render2DSpec(BaseModel):
+    surface_texture: Literal["none", "paper", "fabric", "film_grain", "halftone", "grid"] = "none"
+    stroke_style: Literal["none", "solid", "dashed", "ink_rough"] = "none"
+    motion_feel: Literal["snappy", "cinematic_slow", "energetic", "suspenseful"] = "cinematic_slow"
+    spring_damping: float = Field(default=16.0, ge=6.0, le=40.0)
+    transition_style: Literal["cut", "crossfade", "wipe", "zoom_match"] = "crossfade"
+
+
+class Render3DSpec(BaseModel):
+    hdri_search_query: str = "clear sky outdoor"
+    sun_elevation_deg: float = Field(default=32.0, ge=-10.0, le=89.0)
+    sun_azimuth_deg: float = Field(default=135.0, ge=0.0, le=360.0)
+    sun_color_hex: str
+    sun_intensity: float = Field(default=2.8, ge=0.0, le=20.0)
+    ambient_fill_hex: str
+    fog_density: float = Field(default=0.008, ge=0.0, le=0.2)
+    fog_color_hex: str
+    agx_look: Literal[
+        "AgX - Base Contrast",
+        "AgX - Medium High Contrast",
+        "AgX - High Contrast",
+        "AgX - Punchy",
+    ] = "AgX - Medium High Contrast"
+    exposure: float = Field(default=-0.18, ge=-1.0, le=0.5)
+    vignette_strength: float = Field(default=0.22, ge=0.0, le=1.0)
+    bloom_threshold: float = Field(default=1.8, ge=0.8, le=4.0)
+    camera_lens_mm: float = Field(default=35.0, ge=14.0, le=120.0)
+    dof_fstop: float = Field(default=4.0, ge=1.2, le=16.0)
+    material_finish: Literal[
+        "weathered_realistic",
+        "clean_modern",
+        "stylized_matte",
+        "metallic_scifi",
+        "painterly",
+    ] = "weathered_realistic"
+    building_palette: list[str] = Field(default_factory=list)
+
+
+class MapStyleSpec(BaseModel):
+    tile_style: Literal[
+        "satellite",
+        "dark_matter",
+        "positron_light",
+        "terrain_relief",
+        "voyager",
+    ] = "satellite"
+    route_line_color: str
+    route_glow_color: str
+    pin_color: str
+    label_text_color: str
+    label_bg_color: str
+
+
+class BeatVisualOverride(BaseModel):
+    sun_elevation_deg: float | None = Field(default=None, ge=-10.0, le=89.0)
+    sun_azimuth_deg: float | None = Field(default=None, ge=0.0, le=360.0)
+    sun_color_hex: str | None = None
+    sun_intensity: float | None = Field(default=None, ge=0.0, le=20.0)
+    ambient_fill_hex: str | None = None
+    fog_density: float | None = Field(default=None, ge=0.0, le=0.2)
+    fog_color_hex: str | None = None
+    exposure: float | None = Field(default=None, ge=-1.0, le=0.5)
+    hdri_search_query: str | None = None
+    primary_color: str | None = None
+    accent_color: str | None = None
+    background_color: str | None = None
+    vfx_tint_hex: str | None = None
+    surface_texture: Literal["none", "paper", "fabric", "film_grain", "halftone", "grid"] | None = None
+    motion_feel: Literal["snappy", "cinematic_slow", "energetic", "suspenseful"] | None = None
+
+
+class ArtDirectionSpec(BaseModel):
+    visual_treatment: str
+    source: Literal["extracted_from_refs", "topic_generated", "user_directed", "series_locked"] = "topic_generated"
+    palette: ArtPaletteSpec
+    typography: TypographySpec
+    render_2d: Render2DSpec
+    render_3d: Render3DSpec
+    map_style: MapStyleSpec
+    beat_overrides: dict[str, BeatVisualOverride] = Field(default_factory=dict)
+
+
 class StoryBible(BaseModel):
     protagonist: str
     setting: str
@@ -51,7 +155,7 @@ class StoryBrief(BaseModel):
     episode_id: str
     topic: str
     mode: Literal["real", "fiction"]
-    style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    style: str = "dynamic"
     language: str = "en"
     format: VideoFormat = "short"
     ending_mode: EndingMode = "auto"
@@ -138,11 +242,15 @@ LightingMood = Literal[
 
 class SceneCast(BaseModel):
     environment_type: str = "outdoor_plaza"
+    era: str | None = None
+    biome: str | None = None
+    genre: str | None = None
     hdri_preset: LightingMood = "golden_hour"
     lighting_mood: LightingMood | None = None
     humans: list[HumanCastItem] = Field(default_factory=list)
     animals: list[str] = Field(default_factory=list)
     foliage: list[str] = Field(default_factory=list)
+    trees: int = 0
     props: list[str] = Field(default_factory=list)
     vfx: list[str] = Field(default_factory=list)
     particles: list[str] = Field(default_factory=list)
@@ -167,6 +275,7 @@ class Beat(BaseModel):
     ref_query: str | None = None
     scene_cast: SceneCast | None = None
     palette_override: dict[str, str] | None = None
+    visual_override: BeatVisualOverride | None = None
     puppet_pose: dict[str, Any] | None = None
     svg_icon: str | None = None
     render_track: Literal["track_a_2d", "track_b_3d"] | None = None
@@ -356,7 +465,7 @@ class EpisodeManifest(BaseModel):
     episode_id: str
     title: str
     story_mode: Literal["real", "fiction"]
-    style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    style: str = "dynamic"
     language: str = "en"
     format: VideoFormat = "short"
     ending_mode: EndingMode = "follow"
@@ -374,8 +483,10 @@ class EpisodeManifest(BaseModel):
     routing_reason: str
     tts_backend: str = "kokoro_onnx"
     voice: str = "am_adam"
-    palette: dict[str, str]
+    palette: dict[str, str] = Field(default_factory=dict)
+    art_direction: ArtDirectionSpec | None = None
     use_felt_filter: bool = False
+    show_top_hud: bool = False
     debug_safe_zones: bool = False
     audio_file: str = "master_audio.wav"
     captions_file: str = "captions.json"
@@ -419,8 +530,9 @@ class SeriesPart(BaseModel):
 
 
 class SeriesContinuity(BaseModel):
-    style_preset: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    style_preset: str = "dynamic"
     palette: dict[str, str] = Field(default_factory=dict)
+    art_direction: ArtDirectionSpec | None = None
     badge_format: str = "PART {part:02d} / {total:02d}"
     voice: str = "am_adam"
     bgm_asset: str | None = None
@@ -437,7 +549,7 @@ class SeriesManifest(BaseModel):
     format: VideoFormat = "short"
     language: str = "en"
     track: Literal["auto", "2d", "3d", "hybrid"] = "auto"
-    style_preset: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    style_preset: str = "dynamic"
     voice: str = "am_adam"
     total_parts: int = Field(ge=1, le=5)
     approval_status: SeriesApprovalStatus = "planned"

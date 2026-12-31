@@ -27,7 +27,7 @@ export const SeriesBadge: React.FC<SeriesBadgeProps> = ({
         padding: isLandscape ? '8px 20px' : '10px 22px',
         borderRadius: 999,
         backgroundColor: palette.primary,
-        color: '#FFFFFF',
+        color: palette.pill_text,
         fontFamily,
         fontSize: isLandscape ? 22 : 24,
         fontWeight: 700,

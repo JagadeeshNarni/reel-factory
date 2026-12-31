@@ -1,18 +1,38 @@
 import React, {useMemo} from 'react';
 import {useCurrentFrame, useVideoConfig} from 'remotion';
 import {createTikTokStyleCaptions} from '@remotion/captions';
-import {CaptionToken, EpisodePalette} from '../types';
+import {CaptionToken, EpisodePalette, TypographySpec} from '../types';
 
 interface CaptionBarProps {
   captions: CaptionToken[];
   palette: EpisodePalette;
   fontFamily: string;
+  typography?: TypographySpec | null;
+}
+
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean;
+  if (full.length !== 6) {
+    return `rgba(0, 0, 0, ${alpha})`;
+  }
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 export const CaptionBar: React.FC<CaptionBarProps> = ({
   captions,
   palette,
   fontFamily,
+  typography,
 }) => {
   const frame = useCurrentFrame();
   const {fps, width, height} = useVideoConfig();
@@ -42,6 +62,17 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
 
   if (!activePage) return null;
 
+  const textColor = typography?.subtitle_text_color || palette.text;
+  const highlightColor =
+    typography?.subtitle_highlight_color || palette.caption_highlight;
+  const bgHex = typography?.subtitle_bg_color || palette.background;
+  const bgOpacity = typography?.subtitle_bg_opacity ?? 0.78;
+  const strokeColor = typography?.subtitle_stroke_color || bgHex;
+  const fontWeight = typography?.subtitle_weight ?? 700;
+  const resolvedFont = typography?.subtitle_font
+    ? `"${typography.subtitle_font}", ${fontFamily}`
+    : fontFamily;
+
   return (
     <div
       style={{
@@ -60,11 +91,11 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
         style={{
           maxWidth: '100%',
           boxSizing: 'border-box',
-          backgroundColor: 'rgba(8, 12, 22, 0.90)',
+          backgroundColor: hexToRgba(bgHex, bgOpacity),
           padding: isLandscape ? '14px 30px' : '18px 28px',
           borderRadius: 24,
-          border: `2px solid rgba(255, 255, 255, 0.22)`,
-          boxShadow: '0 14px 38px rgba(0, 0, 0, 0.55)',
+          border: `2px solid ${hexToRgba(textColor, 0.22)}`,
+          boxShadow: '0 14px 38px rgba(0, 0, 0, 0.50)',
           display: 'flex',
           flexWrap: 'wrap',
           justifyContent: 'center',
@@ -80,12 +111,12 @@ export const CaptionBar: React.FC<CaptionBarProps> = ({
               key={`${token.fromMs}-${idx}`}
               style={{
                 whiteSpace: 'pre',
-                fontFamily,
+                fontFamily: resolvedFont,
                 fontSize: isLandscape ? 44 : 46,
-                fontWeight: 700,
-                color: isActive ? palette.caption_highlight : '#FFFFFF',
-                WebkitTextStroke: '1px rgba(0, 0, 0, 0.65)',
-                textShadow: '0 4px 12px rgba(0, 0, 0, 0.85)',
+                fontWeight,
+                color: isActive ? highlightColor : textColor,
+                WebkitTextStroke: `1px ${hexToRgba(strokeColor, 0.65)}`,
+                textShadow: '0 4px 12px rgba(0, 0, 0, 0.80)',
               }}
             >
               {token.text}

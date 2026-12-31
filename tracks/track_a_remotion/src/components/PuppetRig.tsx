@@ -96,8 +96,8 @@ export const PuppetRig: React.FC<PuppetRigProps> = ({pose, palette, useFelt}) =>
         {/* Eyes */}
         <circle cx={-24} cy={-74} r={9} fill={palette.secondary} />
         <circle cx={24} cy={-74} r={9} fill={palette.secondary} />
-        <circle cx={-21} cy={-77} r={3} fill="#FFFFFF" />
-        <circle cx={27} cy={-77} r={3} fill="#FFFFFF" />
+        <circle cx={-21} cy={-77} r={3} fill={palette.accent} />
+        <circle cx={27} cy={-77} r={3} fill={palette.accent} />
         {/* Warm smile */}
         <path
           d="M -22 -44 Q 0 -24 22 -44"

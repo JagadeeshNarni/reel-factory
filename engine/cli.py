@@ -8,9 +8,10 @@ import sys
 from pathlib import Path
 
 from engine.align import align_episode
+from engine.art_director import generate_art_direction
 from engine.asset_indexer import index_assets, ingest_assets
 from engine.asset_qa import run_asset_qa
-from engine.cast_resolver import resolve_episode_cast
+from engine.cast_resolver import get_common_assets_inventory, resolve_episode_cast
 from engine.map_builder import build_route_map, fetch_osm_layout
 from engine.mesh_gen import generate_hero_meshes
 from engine.packager import package_episode, render_final_video
@@ -46,8 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_story.add_argument("--mode", choices=["auto", "real", "fiction"], default="auto")
     p_story.add_argument(
         "--style",
-        choices=["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"],
-        default="felt_2d",
+        "--style-hint",
+        dest="style",
+        default="dynamic",
+        help="Freeform topic-appropriate style hint (zero fixed presets)",
     )
     p_story.add_argument("--lang", default="en")
     p_story.add_argument("--format", choices=["short", "youtube"], default="short")
@@ -113,7 +116,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_render = sub.add_parser("render", help="Render final H.264 MP4 via Remotion")
     p_render.add_argument("--id", required=True)
 
-    p_pkg = sub.add_parser("package", help="Export output/<id>.mp4 + .md + .txt")
+    p_art = sub.add_parser("art-dir", help="Generate or validate dynamic ArtDirectionSpec for an episode")
+    p_art.add_argument("--id", required=True)
+    p_art.add_argument("--style-hint", default=None)
+    p_art.add_argument("--spec-json", default=None)
+
+    p_ca = sub.add_parser("common-assets", help="Inspect reusable flat common-assets/ inventory")
+    ca_sub = p_ca.add_subparsers(dest="ca_cmd", required=True)
+    sp_inv = ca_sub.add_parser("inventory", help="Print live common-assets/ inventory counts and sample tags")
+    sp_inv.add_argument("--limit", type=int, default=10)
+
+    p_pkg = sub.add_parser("package", help="Export output/<id>.mp4 + output/<id>.txt ONLY")
     p_pkg.add_argument("--id", required=True)
     p_pkg.add_argument("--no-txt", action="store_true")
 
@@ -130,8 +143,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_plan.add_argument("--mode", choices=["auto", "real", "fiction"], default="auto")
     sp_plan.add_argument(
         "--style",
-        choices=["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"],
-        default="explainer_3d",
+        "--style-hint",
+        dest="style",
+        default="dynamic",
     )
     sp_plan.add_argument("--lang", default="en")
     sp_plan.add_argument("--format", choices=["short", "youtube"], default="short")
@@ -149,7 +163,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp_rw.add_argument("--series-id", required=True)
     sp_rw.add_argument(
         "--style",
-        choices=["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"],
+        "--style-hint",
+        dest="style",
         default=None,
     )
     sp_rw.add_argument("--voice", default=None)
@@ -435,6 +450,32 @@ def main(argv: list[str] | None = None) -> int:
             fetch_pbr_texture(args.texture)
         if args.model:
             fetch_cc0_model(args.model)
+
+    elif args.command == "art-dir":
+        from engine.story_gen import load_story_brief
+
+        brief = load_story_brief(args.id)
+        override = json.loads(Path(args.spec_json).read_text(encoding="utf-8")) if args.spec_json else None
+        spec, report = generate_art_direction(
+            episode_id=args.id,
+            topic=brief.topic,
+            story_mode=brief.mode,
+            language=brief.language,
+            style_hint=args.style_hint,
+            override_spec=override,
+            save=True,
+        )
+        print(f"[art-dir] visual_treatment={spec.visual_treatment}")
+        print(f"[art-dir] contrast_report={report}")
+
+    elif args.command == "common-assets":
+        if args.ca_cmd == "inventory":
+            inv = get_common_assets_inventory(limit_per_category=args.limit)
+            print("\n=== COMMON-ASSETS INVENTORY ===")
+            for cat, cnt in inv["counts"].items():
+                samples = ", ".join(item["name"] for item in inv["categories"].get(cat, [])[:5])
+                print(f"  {cat:<16} {cnt:>5}  (samples: {samples})")
+            print(f"  env files: {len(inv['env_files'])} | audio files: {len(inv['audio_files'])}")
 
     elif args.command == "cast":
         resolve_episode_cast(episode_id=args.id, download_polyhaven=not args.no_download)

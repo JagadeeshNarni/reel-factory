@@ -59,8 +59,8 @@ def main() -> None:
 
     scene = safe_bpy.clear_scene()
     safe_bpy.configure_vertical_eevee(scene, width=768, height=768, fps=30, samples=16)
-    environment.setup_environment(scene, style="explainer_3d", ground_z=0.0, repo_root=REPO_ROOT)
-    lighting.setup_studio_lighting("explainer_3d")
+    environment.setup_environment(scene, ground_z=0.0, repo_root=REPO_ROOT)
+    lighting.setup_studio_lighting()
 
     imported = safe_bpy.load_hero_prop(args.prop, ep_dir, REPO_ROOT)
     if not imported:

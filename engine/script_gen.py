@@ -124,7 +124,7 @@ def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
 
 
 def _build_default_beats(brief: StoryBrief) -> list[Beat]:
-    is_3d = brief.style in ("explainer_3d", "mythology_3d")
+    is_3d = "3d" in brief.style.lower()
     total = brief.target_duration_sec
     ending = resolve_ending_mode(brief)
 

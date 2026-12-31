@@ -306,17 +306,27 @@ def _build_default_beat_scene(
     angle_offset_deg: float = 0.0,
 ) -> None:
     palette = manifest.get("palette", {})
-    style = manifest.get("style", "explainer_3d")
+    art_dir = manifest.get("art_direction") or {}
+    beat_override = beat.get("visual_override") or (art_dir.get("beat_overrides") or {}).get(str(beat.get("index")))
+    r3d = art_dir.get("render_3d") or {}
     sc = beat.get("scene_cast") or {}
     env_type = str(sc.get("environment_type", "outdoor_plaza"))
     mood = sc.get("lighting_mood") or sc.get("hdri_preset") or "golden_hour"
     is_indoor = "indoor" in env_type.lower() or "interior" in env_type.lower()
 
     environment.setup_environment(
-        scene, style=style, ground_z=0.0, hdri_preset=mood, repo_root=REPO_ROOT
+        scene,
+        ground_z=0.0,
+        hdri_preset=mood,
+        repo_root=REPO_ROOT,
+        art_direction=art_dir,
+        beat_override=beat_override,
     )
-    if not is_indoor and "night" not in mood:
-        lighting.setup_studio_lighting(style)
+    if not is_indoor and float(r3d.get("sun_elevation_deg", 32.0)) > 16.0:
+        lighting.setup_studio_lighting(art_direction=art_dir, beat_override=beat_override)
+    elif art_dir:
+        # Dramatic nocturnal/low-sun rim & fill accents from art_direction
+        lighting.setup_studio_lighting(art_direction=art_dir, beat_override=beat_override)
 
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:
@@ -326,10 +336,11 @@ def _build_default_beat_scene(
             cutaway.build_cutaway_assembly(palette, frame_start, frame_end)
         elif sc.get("map_spec") or "plaza" in env_type or "city" in env_type or "landmark" in env_type:
             hero_h = float(sc.get("hero_height_m") or 34.0)
+            bld_pal = sc.get("building_palette") or r3d.get("building_palette") or None
             structures.build_parametric_landmark(
                 location=(0.0, 0.0, 0.0),
                 target_height_m=hero_h,
-                palette=sc.get("building_palette") or None,
+                palette=bld_pal,
             )
         else:
             primitives.build_orbital_hero(
@@ -425,7 +436,9 @@ def main() -> None:
         prev_signature = sig
 
         scene = safe_bpy.clear_scene()
-        world_rgb = (0.07, 0.03, 0.02) if manifest.get("style") == "mythology_3d" else (0.03, 0.05, 0.09)
+        art_dir = manifest.get("art_direction") or {}
+        bg_hex = (art_dir.get("palette") or {}).get("background_dark") or "#141820"
+        world_rgb = environment._hex_to_rgb01(bg_hex)
         safe_bpy.configure_vertical_eevee(
             scene,
             width=width,
@@ -438,7 +451,13 @@ def main() -> None:
         scene.frame_end = frame_end
 
         if hook_mod is not None and hasattr(hook_mod, "build_beat_scene"):
-            environment.setup_environment(scene, style=manifest.get("style", "explainer_3d"), ground_z=0.0, repo_root=REPO_ROOT)
+            environment.setup_environment(
+                scene,
+                ground_z=0.0,
+                repo_root=REPO_ROOT,
+                art_direction=art_dir,
+                beat_override=beat.get("visual_override"),
+            )
             hook_mod.build_beat_scene(scene, beat, manifest, lib_bundle)
             audit = scale_rules.validate_scene_scales(scene)
             (episode_dir / f"scale_audit_beat_{b_idx:02d}.json").write_text(json.dumps(audit, indent=2), encoding="utf-8")

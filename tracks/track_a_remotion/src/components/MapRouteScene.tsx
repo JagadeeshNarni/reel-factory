@@ -8,18 +8,20 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import {EpisodePalette, MapSpec} from '../types';
+import {EpisodePalette, MapSpec, MapStyleSpec} from '../types';
 
 interface MapRouteSceneProps {
   mapSpec: MapSpec;
   palette: EpisodePalette;
   fontFamily: string;
+  mapStyle?: MapStyleSpec | null;
 }
 
 export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
   mapSpec,
   palette,
   fontFamily,
+  mapStyle,
 }) => {
   const frame = useCurrentFrame();
   const {fps, durationInFrames, width, height} = useVideoConfig();
@@ -34,14 +36,30 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
     extrapolateRight: 'clamp',
   });
 
+  const routeLineColor = mapStyle?.route_line_color || palette.caption_highlight;
+  const routeGlowColor = mapStyle?.route_glow_color || palette.primary;
+  const pinColor = mapStyle?.pin_color || palette.secondary;
+  const labelTextColor = mapStyle?.label_text_color || palette.text;
+  const labelBgColor = mapStyle?.label_bg_color || palette.background;
+  const tileFilter =
+    mapStyle?.tile_style === 'dark_matter'
+      ? 'contrast(1.12) brightness(0.76) saturate(0.85)'
+      : mapStyle?.tile_style === 'positron_light'
+        ? 'contrast(1.04) brightness(1.02) saturate(0.75)'
+        : mapStyle?.tile_style === 'terrain_relief'
+          ? 'contrast(1.10) saturate(1.08)'
+          : mapStyle?.tile_style === 'voyager'
+            ? 'contrast(1.06) brightness(0.94)'
+            : 'contrast(1.08) brightness(0.90)';
+
   const waypoints = mapSpec.waypoints || [];
   const pathD = waypoints
     .map((wp, idx) => `${idx === 0 ? 'M' : 'L'} ${wp.x} ${wp.y}`)
     .join(' ');
 
   return (
-    <AbsoluteFill style={{backgroundColor: '#1B1917', overflow: 'hidden'}}>
-      {/* Real Carto/OSM basemap with smooth cinematic zoom */}
+    <AbsoluteFill style={{backgroundColor: palette.background, overflow: 'hidden'}}>
+      {/* Real basemap styled dynamically by art_direction.map_style */}
       <div
         style={{
           position: 'absolute',
@@ -57,12 +75,11 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
               width: '100%',
               height: '100%',
               objectFit: 'cover',
-              filter: 'sepia(0.28) contrast(1.08) brightness(0.86)',
+              filter: tileFilter,
             }}
           />
         )}
 
-        {/* Animated glowing SVG route line & pulsing location pins */}
         <svg
           viewBox="0 0 1000 1000"
           preserveAspectRatio="xMidYMid slice"
@@ -83,7 +100,8 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
               <path
                 d={pathD}
                 fill="none"
-                stroke="rgba(0,0,0,0.55)"
+                stroke={labelBgColor}
+                strokeOpacity={0.75}
                 strokeWidth={14}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -91,7 +109,7 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
               <path
                 d={pathD}
                 fill="none"
-                stroke={palette.caption_highlight}
+                stroke={routeLineColor}
                 strokeWidth={8}
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -121,16 +139,16 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
                   cx={0}
                   cy={0}
                   r={22 * pulse}
-                  fill={palette.caption_highlight}
-                  opacity={0.28}
+                  fill={routeGlowColor}
+                  opacity={0.30}
                 />
                 <circle
                   cx={0}
                   cy={0}
                   r={12}
-                  fill={palette.primary}
-                  stroke="#FFFFFF"
-                  strokeWidth={4}
+                  fill={pinColor}
+                  stroke={labelTextColor}
+                  strokeWidth={3.5}
                 />
                 <rect
                   x={18}
@@ -138,14 +156,15 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
                   width={Math.max(130, wp.name.length * 13 + 28)}
                   height={42}
                   rx={12}
-                  fill="rgba(12, 16, 26, 0.88)"
-                  stroke={palette.caption_highlight}
+                  fill={labelBgColor}
+                  fillOpacity={0.90}
+                  stroke={routeLineColor}
                   strokeWidth={2}
                 />
                 <text
                   x={30}
                   y={6}
-                  fill="#FFFFFF"
+                  fill={labelTextColor}
                   fontFamily={fontFamily}
                   fontSize={isLandscape ? 20 : 22}
                   fontWeight={700}
@@ -158,13 +177,13 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
         </svg>
       </div>
 
-      {/* Subtle vignette for HUD & caption contrast */}
+      {/* Subtle vignette for caption legibility */}
       <div
         style={{
           position: 'absolute',
           inset: 0,
           background:
-            'radial-gradient(circle at 50% 45%, rgba(0,0,0,0) 45%, rgba(8,10,16,0.68) 100%)',
+            'radial-gradient(circle at 50% 45%, rgba(0,0,0,0) 45%, rgba(0,0,0,0.62) 100%)',
           pointerEvents: 'none',
         }}
       />

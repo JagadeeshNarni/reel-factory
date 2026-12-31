@@ -9,7 +9,7 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {CaptionBar} from '../components/CaptionBar';
-import {FeltFilter} from '../components/FeltFilter';
+import {SurfaceFilter} from '../components/SurfaceFilter';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
 import {getFontStack} from '../fonts';
 import {ActiveEpisodeProps, EpisodePalette} from '../types';
@@ -26,10 +26,19 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
 }) => {
   const {fps} = useVideoConfig();
   const fonts = getFontStack(manifest.language);
+  const surfaceTexture =
+    manifest.art_direction?.render_2d?.surface_texture ??
+    (manifest.use_felt_filter ? 'fabric' : 'none');
 
   return (
     <AbsoluteFill style={{backgroundColor: manifest.palette.background}}>
-      {manifest.use_felt_filter && <FeltFilter />}
+      <SurfaceFilter
+        texture={surfaceTexture}
+        accentColor={manifest.art_direction?.palette.accent || manifest.palette.accent}
+        lightingColor={
+          manifest.art_direction?.palette.background_light || manifest.palette.background
+        }
+      />
 
       {manifest.beats.map((beat) => {
         const from = Math.max(0, Math.round(beat.start_sec * fps));
@@ -98,7 +107,12 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
       )}
 
       {/* v4.0 Clean Cinematic Frame: bottom subtitles ONLY (zero top HUD pills or badges) */}
-      <CaptionBar captions={captions} palette={manifest.palette} fontFamily={fonts.body} />
+      <CaptionBar
+        captions={captions}
+        palette={manifest.palette}
+        fontFamily={fonts.body}
+        typography={manifest.art_direction?.typography}
+      />
       <SafeZoneDebug enabled={manifest.debug_safe_zones} />
     </AbsoluteFill>
   );

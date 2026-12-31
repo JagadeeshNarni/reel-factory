@@ -103,7 +103,7 @@ def run_qa_inspection(
     ep_dir = ensure_episode_workspace(episode_id)
     stills_dir = ep_dir / "qa_stills"
     stills_dir.mkdir(exist_ok=True)
-    styles_cfg = load_yaml("styles.yaml")
+    styles_cfg = load_yaml("visual_guardrails.yaml")
 
     manifest = build_manifest(episode_id, debug_safe_zones=True)
     has_3d = any(b.render_track == "track_b_3d" for b in manifest.beats)

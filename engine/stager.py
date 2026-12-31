@@ -7,6 +7,7 @@ import math
 import shutil
 from pathlib import Path
 
+from engine.art_director import derive_legacy_palette, generate_art_direction, load_art_direction
 from engine.router import load_routing
 from engine.schema import EpisodeManifest
 from engine.script_gen import load_beats
@@ -32,11 +33,22 @@ def build_manifest(
     routing = load_routing(episode_id)
     ep_dir = ensure_episode_workspace(episode_id)
 
-    styles_cfg = load_yaml("styles.yaml")
+    styles_cfg = load_yaml("visual_guardrails.yaml")
     formats_cfg = load_yaml("formats.yaml").get("formats", {})
     fmt_cfg = formats_cfg.get(brief.format, formats_cfg.get("short", {}))
     video_cfg = styles_cfg["video"]
-    preset = styles_cfg["presets"][brief.style]
+
+    art_dir = load_art_direction(episode_id)
+    if art_dir is None:
+        art_dir, _ = generate_art_direction(
+            episode_id=episode_id,
+            topic=brief.topic,
+            story_mode=brief.mode,
+            language=brief.language,
+            style_hint=None if brief.style in ("dynamic", "") else brief.style,
+            save=True,
+        )
+    palette = derive_legacy_palette(art_dir)
 
     fps = int(fmt_cfg.get("fps", video_cfg.get("fps", 30)))
     width = int(fmt_cfg.get("width", video_cfg.get("width", 1080)))
@@ -101,8 +113,10 @@ def build_manifest(
         routing_reason=routing.routing_reason,
         tts_backend=audio_meta.get("tts_backend", "kokoro_onnx"),
         voice=audio_meta.get("voice", "am_adam"),
-        palette=preset["palette"],
-        use_felt_filter=bool(preset.get("use_felt_filter", False)),
+        palette=palette,
+        art_direction=art_dir,
+        use_felt_filter=False,
+        show_top_hud=False,
         debug_safe_zones=debug_safe_zones,
         audio_file="master_audio.wav",
         captions_file="captions.json",

@@ -59,13 +59,31 @@ MOOD_WORLD_STRENGTH = {
 }
 
 
+def _hex_to_rgb01(hex_color: str) -> tuple[float, float, float]:
+    h = (hex_color or "#808080").strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if len(h) != 6:
+        return (0.5, 0.5, 0.5)
+    return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+
+
+def _merge_render_3d(art_direction: dict | None, beat_override: dict | None = None) -> dict:
+    base = dict((art_direction or {}).get("render_3d") or {})
+    if beat_override:
+        for k, v in beat_override.items():
+            if v is not None:
+                base[k] = v
+    return base
+
+
 def setup_sky_and_atmosphere(
     scene: bpy.types.Scene,
-    style: str = "explainer_3d",
     hdri_preset: str = "golden_hour",
     repo_root: Path | None = None,
+    render_3d: dict | None = None,
 ) -> None:
-    """Attach a cached Poly Haven CC0 HDRI sky or Nishita physical sun-sky driven by lighting_mood."""
+    """Attach a cached Poly Haven CC0 HDRI sky or Nishita physical sun-sky driven by render_3d."""
     if scene.world is None:
         scene.world = bpy.data.worlds.new("ReelFactoryWorld")
     scene.world.use_nodes = True
@@ -75,13 +93,21 @@ def setup_sky_and_atmosphere(
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
 
-    mapped_preset = MOOD_HDRI_MAP.get(hdri_preset, "golden_hour")
-    strength = MOOD_WORLD_STRENGTH.get(hdri_preset, 1.0)
+    r3d = render_3d or {}
+    hdri_query = str(r3d.get("hdri_search_query") or hdri_preset)
+    mapped_preset = MOOD_HDRI_MAP.get(hdri_preset, MOOD_HDRI_MAP.get(hdri_query, hdri_preset))
+    strength = MOOD_WORLD_STRENGTH.get(hdri_preset, 0.9)
+    fog_hex = r3d.get("fog_color_hex")
+    amb_hex = r3d.get("ambient_fill_hex")
+    sun_elev_deg = float(r3d.get("sun_elevation_deg", 24.0))
+    sun_az_deg = float(r3d.get("sun_azimuth_deg", 135.0))
+    fog_density = float(r3d.get("fog_density", 0.008))
+
     hdri_path = _find_cached_hdri(mapped_preset, repo_root=repo_root)
-    if hdri_path is not None:
+    if hdri_path is not None and sun_elev_deg > 18.0:
         tex_coord = nt.nodes.new("ShaderNodeTexCoord")
         mapping = nt.nodes.new("ShaderNodeMapping")
-        mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(28.0))
+        mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(sun_az_deg * 0.25))
         env_tex = nt.nodes.new("ShaderNodeTexEnvironment")
         env_tex.image = bpy.data.images.load(str(hdri_path), check_existing=True)
         bg.inputs["Strength"].default_value = strength
@@ -89,41 +115,65 @@ def setup_sky_and_atmosphere(
         nt.links.new(mapping.outputs["Vector"], env_tex.inputs["Vector"])
         nt.links.new(env_tex.outputs["Color"], bg.inputs["Color"])
         nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
-        return
-
-    try:
-        sky = nt.nodes.new("ShaderNodeTexSky")
-        sky.sky_type = "NISHITA"
-        sky.sun_elevation = math.radians(14.0 if "night" in hdri_preset or "indoor" in hdri_preset else 24.0)
-        sky.sun_rotation = math.radians(42.0)
-        sky.air_density = 1.2
-        sky.dust_density = 1.3
-        bg.inputs["Strength"].default_value = max(0.15, strength * 0.65)
-        nt.links.new(sky.outputs["Color"], bg.inputs["Color"])
-    except Exception:
+    elif sun_elev_deg <= 16.0 and (fog_hex or amb_hex):
         tex_coord = nt.nodes.new("ShaderNodeTexCoord")
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
         ramp = nt.nodes.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].color = (0.35, 0.48, 0.68, 1.0)
-        ramp.color_ramp.elements[1].color = (0.08, 0.16, 0.34, 1.0)
-        bg.inputs["Strength"].default_value = strength
+        c_low = _hex_to_rgb01(fog_hex) if fog_hex else (0.14, 0.22, 0.34)
+        c_high = _hex_to_rgb01(amb_hex) if amb_hex else (0.06, 0.10, 0.20)
+        ramp.color_ramp.elements[0].color = (*c_low, 1.0)
+        ramp.color_ramp.elements[1].color = (*c_high, 1.0)
+        bg.inputs["Strength"].default_value = max(0.55, strength * 2.4)
         nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
         nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+        nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    else:
+        try:
+            sky = nt.nodes.new("ShaderNodeTexSky")
+            sky.sky_type = "NISHITA"
+            sky.sun_elevation = math.radians(max(-5.0, min(85.0, sun_elev_deg)))
+            sky.sun_rotation = math.radians(sun_az_deg)
+            sky.air_density = 1.2
+            sky.dust_density = 1.1 + fog_density * 40.0
+            bg.inputs["Strength"].default_value = max(0.35, strength * 0.72)
+            nt.links.new(sky.outputs["Color"], bg.inputs["Color"])
+        except Exception:
+            tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+            sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+            ramp = nt.nodes.new("ShaderNodeValToRGB")
+            c_low = _hex_to_rgb01(fog_hex) if fog_hex else (0.35, 0.40, 0.48)
+            c_high = _hex_to_rgb01(amb_hex) if amb_hex else (0.08, 0.12, 0.22)
+            ramp.color_ramp.elements[0].color = (*c_low, 1.0)
+            ramp.color_ramp.elements[1].color = (*c_high, 1.0)
+            bg.inputs["Strength"].default_value = strength
+            nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
+            nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+            nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
 
-    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+        nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    # Note: Do NOT attach homogeneous VolumeScatter to the infinite World Output in EEVEE,
+    # as it absorbs 100% of distant HDRI/Sun light (rendering frames black).
+    # Atmospheric haze is handled via sky dust density & subtle horizon gradient tint.
 
 
-def _configure_cinematic_color_and_bloom(scene: bpy.types.Scene) -> None:
-    """Enable AgX Medium High Contrast, calibrated exposure (-0.22), EEVEE raytracing/AO/shadows,
-    and compositor Fog Glow (threshold 1.8 so only fire/lamps/gold glow).
-    """
+def _configure_cinematic_color_and_bloom(
+    scene: bpy.types.Scene,
+    render_3d: dict | None = None,
+) -> None:
+    """Enable AgX look, calibrated exposure, EEVEE raytracing/AO/shadows, and compositor Fog Glow."""
+    r3d = render_3d or {}
+    agx_look = str(r3d.get("agx_look") or "AgX - Medium High Contrast")
+    exposure = float(r3d.get("exposure", -0.18))
+    bloom_threshold = float(r3d.get("bloom_threshold", 1.8))
+
     try:
         scene.view_settings.view_transform = "AgX"
-        scene.view_settings.look = "AgX - Medium High Contrast"
+        scene.view_settings.look = agx_look
     except Exception:
         pass
-    scene.view_settings.exposure = -0.22
+    scene.view_settings.exposure = max(-1.0, min(0.5, exposure))
 
     if hasattr(scene, "eevee"):
         if hasattr(scene.eevee, "use_shadows"):
@@ -145,7 +195,7 @@ def _configure_cinematic_color_and_bloom(scene: bpy.types.Scene) -> None:
             if rl and comp:
                 glare = nt.nodes.new("CompositorNodeGlare")
                 glare.glare_type = "FOG_GLOW"
-                glare.threshold = 1.8
+                glare.threshold = max(0.8, min(4.0, bloom_threshold))
                 glare.size = 7
                 nt.links.new(rl.outputs["Image"], glare.inputs["Image"])
                 nt.links.new(glare.outputs["Image"], comp.inputs["Image"])
@@ -154,10 +204,10 @@ def _configure_cinematic_color_and_bloom(scene: bpy.types.Scene) -> None:
 
 
 def build_horizon_courtyard(
-    style: str = "explainer_3d",
     ground_z: float = 0.0,
+    art_direction: dict | None = None,
 ) -> bpy.types.Object:
-    """Create a large metric weathered stone courtyard plane (360m) extending toward the horizon."""
+    """Create a large metric ground plane (360m) tinted strictly by art_direction.palette.environment_tones."""
     bm = bmesh.new()
     bmesh.ops.create_grid(
         bm,
@@ -166,34 +216,39 @@ def build_horizon_courtyard(
         size=360.0,
         matrix=Matrix.Translation((0.0, 0.0, ground_z)),
     )
-    if style == "mythology_3d":
-        mat = make_weathered_stone(
-            "CourtyardSandstone", "#7A624B", "#3E2F23", bump_strength=0.28, scale=4.0
-        )
-    else:
-        mat = make_weathered_stone(
-            "StudioFloorSlate", "#3A4659", "#1B2230", bump_strength=0.18, scale=6.0
-        )
+    pal = (art_direction or {}).get("palette") or {}
+    env_tones = pal.get("environment_tones") or []
+    base_hex = env_tones[0] if len(env_tones) >= 1 else (pal.get("background_dark") or "#555555")
+    dark_hex = env_tones[3] if len(env_tones) >= 4 else (pal.get("background_dark") or "#333333")
+    r3d = (art_direction or {}).get("render_3d") or {}
+    finish = str(r3d.get("material_finish") or "weathered_realistic")
+    bump = 0.26 if finish == "weathered_realistic" else (0.12 if finish == "clean_modern" else 0.16)
+    mat = make_weathered_stone("HorizonGroundMat", base_hex, dark_hex, bump_strength=bump, scale=4.5)
     return link_bmesh_object("HorizonCourtyard", bm, material=mat, smooth=False)
 
 
 def setup_environment(
     scene: bpy.types.Scene,
-    style: str = "explainer_3d",
     ground_z: float = 0.0,
     hdri_preset: str = "golden_hour",
     repo_root: Path | None = None,
+    art_direction: dict | None = None,
+    beat_override: dict | None = None,
+    style: str = "dynamic",
 ) -> bpy.types.Object:
-    """Apply Poly Haven HDRI sky (from common-assets/env/) + metric courtyard + warm rim sun + AgX cinema."""
-    setup_sky_and_atmosphere(scene, style=style, hdri_preset=hdri_preset, repo_root=repo_root)
-    _configure_cinematic_color_and_bloom(scene)
-    ground = build_horizon_courtyard(style=style, ground_z=ground_z)
+    """Apply dynamic sky/HDRI + metric ground + sun + AgX driven strictly by art_direction."""
+    r3d = _merge_render_3d(art_direction, beat_override)
+    setup_sky_and_atmosphere(scene, hdri_preset=hdri_preset, repo_root=repo_root, render_3d=r3d)
+    _configure_cinematic_color_and_bloom(scene, render_3d=r3d)
+    ground = build_horizon_courtyard(ground_z=ground_z, art_direction=art_direction)
 
     sun_data = bpy.data.lights.new("EnvSun_Data", type="SUN")
-    sun_data.energy = 2.6 if style == "mythology_3d" else 2.2
-    sun_data.color = (1.0, 0.85, 0.64) if style == "mythology_3d" else (0.95, 0.97, 1.0)
+    sun_data.energy = float(r3d.get("sun_intensity", 2.8))
+    sun_data.color = _hex_to_rgb01(str(r3d.get("sun_color_hex", "#F5F2EB")))
     sun_data.angle = math.radians(2.8)
     sun_obj = bpy.data.objects.new("EnvSun", sun_data)
-    sun_obj.rotation_euler = (math.radians(48), math.radians(14), math.radians(40))
+    elev = float(r3d.get("sun_elevation_deg", 32.0))
+    azim = float(r3d.get("sun_azimuth_deg", 135.0))
+    sun_obj.rotation_euler = (math.radians(90.0 - elev), math.radians(12.0), math.radians(azim))
     scene.collection.objects.link(sun_obj)
     return ground

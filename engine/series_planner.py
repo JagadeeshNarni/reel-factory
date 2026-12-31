@@ -13,6 +13,7 @@ from engine.mesh_gen import generate_hero_meshes
 from engine.packager import package_episode, render_final_video
 from engine.qa_inspector import run_qa_inspection
 from engine.ref_fetcher import fetch_references
+from engine.art_director import derive_legacy_palette, generate_art_direction
 from engine.router import route_episode
 from engine.schema import (
     SeriesContinuity,
@@ -107,7 +108,7 @@ def plan_series(
     series_id: str,
     topic: str,
     mode: str = "auto",
-    style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"] = "explainer_3d",
+    style: str = "dynamic",
     language: str = "en",
     video_format: VideoFormat = "short",
     track: Literal["auto", "2d", "3d", "hybrid"] = "auto",
@@ -121,11 +122,18 @@ def plan_series(
     else:
         total_parts = max(1, min(5, int(parts)))
 
-    styles_cfg = load_yaml("styles.yaml")
     voices_cfg = load_yaml("voices.yaml")
     lang_cfg = voices_cfg["languages"].get(language, voices_cfg["languages"]["en"])
     resolved_voice = voice or lang_cfg.get("default_voice", "am_adam")
-    palette = styles_cfg["presets"][style]["palette"]
+    art_dir, _ = generate_art_direction(
+        f"{series_id}_part01",
+        topic=topic,
+        story_mode=resolved_mode,
+        language=language,
+        style_hint=None if style == "dynamic" else style,
+        save=False,
+    )
+    palette = derive_legacy_palette(art_dir)
 
     shared_refs_dir = WORKSPACE_DIR / series_id / "shared_refs"
     shared_assets_dir = WORKSPACE_DIR / series_id / "shared_assets"
@@ -300,7 +308,7 @@ def run_series_part1(
 
 def rework_series_part1(
     series_id: str,
-    style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"] | None = None,
+    style: str | None = None,
     voice: str | None = None,
     duration_sec: float = 15.0,
     render: bool = True,
@@ -311,7 +319,16 @@ def rework_series_part1(
     if style:
         manifest.style_preset = style
         manifest.locked_continuity.style_preset = style
-        manifest.locked_continuity.palette = load_yaml("styles.yaml")["presets"][style]["palette"]
+        new_art, _ = generate_art_direction(
+            f"{series_id}_part01",
+            topic=manifest.topic,
+            story_mode=manifest.story_mode,
+            language=manifest.language,
+            style_hint=style,
+            save=False,
+        )
+        manifest.locked_continuity.art_direction = new_art
+        manifest.locked_continuity.palette = derive_legacy_palette(new_art)
     if voice:
         manifest.voice = voice
         manifest.locked_continuity.voice = voice

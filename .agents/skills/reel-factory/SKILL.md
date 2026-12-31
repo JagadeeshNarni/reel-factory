@@ -3,7 +3,7 @@ name: reel-factory
 description: Operate the dual-track automated short-form video factory (Remotion 2D + Blender 5.3 3D) from story generation to QA contact-sheet inspection and validated multi-platform packaging.
 ---
 
-# reel-factory v4.0 Workflow Skill
+# reel-factory v4.1 Workflow Skill
 
 Use this skill whenever generating, debugging, or rebuilding dual-format (`short` 9:16 | `youtube` 16:9) standalone videos or multi-part series in `reel-factory`.
 
@@ -12,12 +12,13 @@ Use this skill whenever generating, debugging, or rebuilding dual-format (`short
 - **Reusable Common Library (Gitignored, flat layout):** `common-assets/{animals,animations,characters,foliage,hero_props,structures,weapons_props}`, `common-assets/env/`, `common-assets/audio/`.
 - **Video-Specific Assets (Gitignored, safe to wipe between videos):** `assets/` (`assets/hero_props/`, `assets/audio/`, `assets/refs/`), `scripts/`, `workspace/`, `output/`, `tracks/track_a_remotion/public/active_episode/`.
 
-## End-to-End v4.0 Pipeline
+## End-to-End v4.1 Pipeline
 1. **Voice Setup (once per language):** `voice audition` -> `voice lock` (persisted in `config/voices.yaml`).
 2. **Series Plan (`series plan`):** Auto-splits broad topics into 2–5 parts.
-3. **Story & Script + Lint (`story` / `script`):** Casual storyteller speech, cold-open hook, `scene_cast` on every beat.
-4. **Maps (`map osm` / `map route`):** Fetches real OSM 3D city layout + top-down satellite `ground_ortho.png`, or animated Esri relief route map (`MapRouteScene.tsx`).
-5. **References, Meshes & Cast (`refs` / `mesh` / `cast`):** Strict lookup `assets/` -> `common-assets/` -> `common-assets/env/` -> Kaggle `mesh_gen` -> metric costumed builders.
+3. **Story & Script + Lint (`story` / `script`):** Casual storyteller speech, cold-open hook, `scene_cast` on every beat. Zero fixed style presets — pass optional freeform `--style-hint`.
+4. **Maps (`map osm` / `map route`):** Fetches real OSM 3D city layout + top-down satellite `ground_ortho.png`, or animated route map (`MapRouteScene.tsx`) styled by `art_direction.map_style`.
+5. **References & Dynamic Art Direction (`refs` / `art-dir`):** Generates a fresh `ArtDirectionSpec` per topic (extracting authentic colors from fetched ref photos when available) with WCAG AA (`>= 4.5:1`) contrast validation against `config/visual_guardrails.yaml`.
+6. **Smart `common-assets/` Reuse (`common-assets inventory` / `cast` / `mesh`):** Always inspect `common-assets/` first to reuse genuinely fitting assets (`fit_score >= 0.65`). **NEVER** force off-era, off-biome, or mismatched assets — log `skipped_common_asset_reason` and fall through to `assets/` / Kaggle `mesh_gen` / dynamic procedural builders.
 6. **Real-vs-3D Gate (`asset-qa`):** Inspect `workspace/<id>/qa_ref_vs_3d.png`.
 7. **Audio & Alignment (`audio` / `align`):** Uses locked voice; BGM/SFX checks `assets/audio/` then `common-assets/audio/`.
 8. **Hard Scale & Anti-Primitive Beat QA (`qa`):** Inspect `qa_contact_sheet.png` — reject out-of-scale characters (`>20%` off declared height or `>15%` of tall landmark), white cone fire, cloned blank characters, single-color uniform buildings, or any top-of-screen HUD pills/badges.

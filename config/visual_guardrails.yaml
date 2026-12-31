@@ -1,0 +1,102 @@
+# Universal Technical & Quality Guardrails (v4.1 — Zero Fixed Palettes or Styles)
+# Every video generates a fresh ArtDirectionSpec dynamically per topic and per beat.
+
+accessibility:
+  min_subtitle_contrast_ratio: 4.5  # WCAG AA minimum
+  min_map_label_contrast_ratio: 4.5
+  auto_adjust_backing_opacity_step: 0.1
+  max_backing_opacity: 0.92
+
+typography:
+  allowed_google_fonts:
+    - "Inter"
+    - "Space Grotesk"
+    - "Plus Jakarta Sans"
+    - "DM Sans"
+    - "Manrope"
+    - "Outfit"
+    - "Sora"
+    - "Montserrat"
+    - "Oswald"
+    - "Bebas Neue"
+    - "Playfair Display"
+    - "Cinzel"
+    - "Cormorant Garamond"
+    - "Merriweather"
+    - "Lora"
+    - "Source Serif 4"
+    - "JetBrains Mono"
+    - "IBM Plex Mono"
+  indic_font_fallbacks:
+    te: "Noto Sans Telugu"
+    ta: "Noto Sans Tamil"
+    hi: "Noto Sans Devanagari"
+    default_latin: "Inter"
+
+blender_agx:
+  valid_looks:
+    - "AgX - Base Contrast"
+    - "AgX - Medium High Contrast"
+    - "AgX - High Contrast"
+    - "AgX - Punchy"
+  exposure_bounds:
+    min: -1.0
+    max: 0.5
+  default_eevee_samples: 24
+  bloom_threshold_bounds:
+    min: 0.8
+    max: 4.0
+
+video:
+  fps: 30
+  safe_zones:
+    short:
+      width: 1080
+      height: 1920
+      subject: { x_min: 80, x_max: 940, y_min: 220, y_max: 1460 }
+      captions: { x_min: 90, x_max: 930, y_min: 1380, y_max: 1580 }
+    youtube:
+      width: 1920
+      height: 1080
+      subject: { x_min: 120, x_max: 1800, y_min: 100, y_max: 860 }
+      captions: { x_min: 220, x_max: 1700, y_min: 860, y_max: 1020 }
+
+surface_textures:
+  - "none"
+  - "paper"
+  - "fabric"
+  - "film_grain"
+  - "halftone"
+  - "grid"
+
+stroke_styles:
+  - "none"
+  - "solid"
+  - "dashed"
+  - "ink_rough"
+
+motion_feels:
+  - "snappy"
+  - "cinematic_slow"
+  - "energetic"
+  - "suspenseful"
+
+transition_styles:
+  - "cut"
+  - "crossfade"
+  - "wipe"
+  - "zoom_match"
+
+material_finishes:
+  - "weathered_realistic"
+  - "clean_modern"
+  - "stylized_matte"
+  - "metallic_scifi"
+  - "painterly"
+
+map_tile_styles:
+  - "satellite"
+  - "dark_matter"
+  - "positron_light"
+  - "terrain_relief"
+  - "voyager"

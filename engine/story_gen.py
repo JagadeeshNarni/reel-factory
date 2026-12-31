@@ -24,7 +24,7 @@ def classify_story_mode(topic: str, requested_mode: str) -> Literal["real", "fic
 
 
 def _default_spatial_cues(style: str, mode: str) -> list[str]:
-    if style in ("explainer_3d", "mythology_3d"):
+    if "3d" in style.lower():
         return ["cutaway_depth", "orbital_camera", "volumetric_lighting"]
     if mode == "fiction":
         return ["character_silhouette", "layered_parallax"]
@@ -35,7 +35,7 @@ def generate_story(
     episode_id: str,
     topic: str,
     mode: str = "auto",
-    style: str = "felt_2d",
+    style: str = "dynamic",
     language: str = "en",
     target_duration_sec: float = 15.0,
     video_format: str = "short",
