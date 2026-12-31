@@ -18,6 +18,7 @@ from engine.script_gen import load_beats
 from engine.story_gen import load_story_brief
 from engine.utils import (
     ASSETS_DIR,
+    COMMON_ASSETS_DIR,
     MODELS_DIR,
     SCRIPTS_DIR,
     ensure_episode_workspace,
@@ -270,26 +271,40 @@ def _synth_external_cmd(
 
 
 def _find_optional_bgm() -> Path | None:
-    bgm_dir = ASSETS_DIR / "bgm"
-    if not bgm_dir.exists():
-        return None
-    for ext in ("*.wav", "*.mp3", "*.m4a", "*.ogg"):
-        matches = sorted(bgm_dir.glob(ext))
-        if matches:
-            return matches[0]
+    """Check video-specific assets/audio/ (and assets/bgm/) first, then common-assets/audio/."""
+    for bgm_dir in (
+        ASSETS_DIR / "audio" / "bgm",
+        ASSETS_DIR / "audio",
+        ASSETS_DIR / "bgm",
+        COMMON_ASSETS_DIR / "audio" / "bgm",
+        COMMON_ASSETS_DIR / "audio",
+    ):
+        if not bgm_dir.exists():
+            continue
+        for ext in ("*.wav", "*.mp3", "*.m4a", "*.ogg"):
+            matches = sorted(bgm_dir.glob(ext))
+            if matches:
+                return matches[0]
     return None
 
 
 def _find_optional_sfx(cue: str | None) -> Path | None:
+    """Check video-specific assets/audio/sfx/ (and assets/sfx/) first, then common-assets/audio/sfx/."""
     if not cue:
         return None
-    sfx_dir = ASSETS_DIR / "sfx"
-    if not sfx_dir.exists():
-        return None
-    for ext in (".wav", ".mp3", ".ogg"):
-        cand = sfx_dir / f"{cue}{ext}"
-        if cand.is_file():
-            return cand
+    for sfx_dir in (
+        ASSETS_DIR / "audio" / "sfx",
+        ASSETS_DIR / "audio",
+        ASSETS_DIR / "sfx",
+        COMMON_ASSETS_DIR / "audio" / "sfx",
+        COMMON_ASSETS_DIR / "audio",
+    ):
+        if not sfx_dir.exists():
+            continue
+        for ext in (".wav", ".mp3", ".ogg"):
+            cand = sfx_dir / f"{cue}{ext}"
+            if cand.is_file():
+                return cand
     return None
 
 

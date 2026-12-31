@@ -194,8 +194,16 @@ def run_qa_inspection(
     sync_to_active_episode(episode_id)
 
     anti_primitive_flags = audit_anti_primitive_rules(manifest)
+    # Also incorporate Blender metric scale audits (human <= 2.2m & <= 15% temple height)
+    for audit_file in sorted(ep_dir.glob("scale_audit_beat_*.json")):
+        try:
+            a_data = json.loads(audit_file.read_text(encoding="utf-8"))
+            for v in a_data.get("violations") or []:
+                anti_primitive_flags.append(f"{audit_file.stem}: {v}")
+        except Exception:
+            pass
     if anti_primitive_flags:
-        print("[qa] Anti-Primitive Audit Warnings:")
+        print("[qa] Anti-Primitive & Scale Audit Warnings:")
         for fl in anti_primitive_flags:
             print(f"  - {fl}")
 

@@ -9,14 +9,11 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {CaptionBar} from '../components/CaptionBar';
-import {CounterOverlay} from '../components/CounterOverlay';
 import {FeltFilter} from '../components/FeltFilter';
 import {MapRouteScene} from '../components/MapRouteScene';
 import {PuppetRig} from '../components/PuppetRig';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
-import {SeriesBadge} from '../components/SeriesBadge';
 import {SvgLayer} from '../components/SvgLayer';
-import {TitlePill} from '../components/TitlePill';
 import {getFontStack} from '../fonts';
 import {ActiveEpisodeProps, BeatSpec, EpisodeManifest, EpisodePalette} from '../types';
 
@@ -54,8 +51,6 @@ export const Beat2DStage: React.FC<{
     return (
       <AbsoluteFill>
         <MapRouteScene mapSpec={routeSpec} palette={palette} fontFamily={fonts.display} />
-        <TitlePill text={beat.on_screen_pill} palette={palette} fontFamily={fonts.display} />
-        <CounterOverlay value={beat.counter_overlay} palette={palette} fontFamily={fonts.display} />
       </AbsoluteFill>
     );
   }
@@ -121,9 +116,6 @@ export const Beat2DStage: React.FC<{
           {beat.on_screen_pill || manifest.title}
         </div>
       </div>
-
-      <TitlePill text={beat.on_screen_pill} palette={palette} fontFamily={fonts.display} />
-      <CounterOverlay value={beat.counter_overlay} palette={palette} fontFamily={fonts.display} />
     </AbsoluteFill>
   );
 };
@@ -154,7 +146,7 @@ export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({manifest, captions}) =>
         <Audio src={staticFile(`active_episode/${manifest.audio_file}`)} />
       )}
 
-      <SeriesBadge badge={manifest.series_badge} palette={manifest.palette} fontFamily={fonts.display} />
+      {/* v4.0 Clean Cinematic Frame: bottom subtitles ONLY (show_top_hud = false globally) */}
       <CaptionBar captions={captions} palette={manifest.palette} fontFamily={fonts.body} />
       <SafeZoneDebug enabled={manifest.debug_safe_zones} />
     </AbsoluteFill>

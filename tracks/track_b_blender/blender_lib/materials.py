@@ -55,46 +55,62 @@ def make_dravidian_stucco(
     name: str = "DravidianStucco",
     palette: list[str] | None = None,
 ) -> bpy.types.Material:
-    """Colorful layered Dravidian painted stucco shader with carved relief bump."""
+    """Rich multi-colored Dravidian carved stucco shader (weathered stone relief + vibrant temple pigments)."""
     mat, nt, bsdf = _new_principled(name)
-    colors = palette or ["#C84B31", "#E9B44C", "#1F7A8C", "#B5382A", "#D97706"]
-    while len(colors) < 4:
-        colors.append("#D97706")
+    colors = palette or ["#B8332A", "#D49B2A", "#1E5F74", "#2E6F40", "#E6D5B8"]
+    while len(colors) < 5:
+        colors.append("#D49B2A")
 
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
-    wave = nt.nodes.new("ShaderNodeTexWave")
-    wave.wave_type = "BANDS"
-    wave.bands_direction = "Z"
-    wave.inputs["Scale"].default_value = 4.5
-    wave.inputs["Distortion"].default_value = 1.8
-    wave.inputs["Detail"].default_value = 6.0
+    vor = nt.nodes.new("ShaderNodeTexVoronoi")
+    vor.inputs["Scale"].default_value = 3.2
+    vor.feature = "F1"
 
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.10
+    ramp.color_ramp.interpolation = "CONSTANT"
+    ramp.color_ramp.elements[0].position = 0.0
     ramp.color_ramp.elements[0].color = hex_to_rgba(colors[0])
-    e1 = ramp.color_ramp.elements.new(0.40)
-    e1.color = hex_to_rgba(colors[1])
-    e2 = ramp.color_ramp.elements.new(0.70)
-    e2.color = hex_to_rgba(colors[2])
-    ramp.color_ramp.elements[-1].position = 0.92
-    ramp.color_ramp.elements[-1].color = hex_to_rgba(colors[3])
+    for pos, col in ((0.22, colors[1]), (0.44, colors[2]), (0.66, colors[3]), (0.84, colors[4])):
+        el = ramp.color_ramp.elements.new(pos)
+        el.color = hex_to_rgba(col)
 
     noise = nt.nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 16.0
-    noise.inputs["Detail"].default_value = 7.0
+    noise.inputs["Scale"].default_value = 18.0
+    noise.inputs["Detail"].default_value = 8.0
     bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = 0.42
+    bump.inputs["Strength"].default_value = 0.45
 
-    nt.links.new(tex_coord.outputs["Object"], wave.inputs["Vector"])
+    nt.links.new(tex_coord.outputs["Object"], vor.inputs["Vector"])
     nt.links.new(tex_coord.outputs["Object"], noise.inputs["Vector"])
-    nt.links.new(wave.outputs["Fac"], ramp.inputs["Fac"])
+    nt.links.new(vor.outputs["Color"], ramp.inputs["Fac"])
     nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-    bsdf.inputs["Metallic"].default_value = 0.08
-    bsdf.inputs["Roughness"].default_value = 0.52
+    bsdf.inputs["Metallic"].default_value = 0.06
+    bsdf.inputs["Roughness"].default_value = 0.58
     return mat
+
+
+def make_town_building_materials() -> tuple[list[bpy.types.Material], list[bpy.types.Material]]:
+    """Return realistic South Indian town wall & roof material palettes (never identical orange blocks)."""
+    wall_specs = [
+        ("TownWall_CreamPlaster", "#DFD3BE", "#A89982"),
+        ("TownWall_OchreStucco", "#CFA46B", "#8F6A3B"),
+        ("TownWall_SlateStone", "#8B8E94", "#54575C"),
+        ("TownWall_FadedTeal", "#8EA9A6", "#566F6C"),
+        ("TownWall_WarmSand", "#C8B197", "#8B755D"),
+        ("TownWall_MutedRose", "#C29B92", "#87655D"),
+    ]
+    roof_specs = [
+        ("TownRoof_MutedTerracotta", "#9A4B32", "#632B1A"),
+        ("TownRoof_WeatheredSlate", "#595E66", "#353940"),
+        ("TownRoof_SunbakedClay", "#AD6B48", "#704028"),
+        ("TownRoof_LimeFlat", "#C7BCA8", "#8C8270"),
+    ]
+    walls = [make_weathered_stone(n, a, b, bump_strength=0.22, scale=9.0) for n, a, b in wall_specs]
+    roofs = [make_weathered_stone(n, a, b, bump_strength=0.26, scale=12.0) for n, a, b in roof_specs]
+    return walls, roofs
 
 
 def make_reflective_water(

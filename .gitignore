@@ -3,6 +3,12 @@ output/*
 !output/.gitkeep
 scripts/*
 !scripts/.gitkeep
+assets/*
+!assets/.gitkeep
+common-assets/*
+!common-assets/.gitkeep
+ref-assets/
+ref-assets/*
 workspace/*
 !workspace/.gitkeep
 tracks/track_a_remotion/public/active_episode/*
@@ -26,10 +32,6 @@ tracks/track_a_remotion/public/active_episode/*
 *.zip
 *.rar
 *.7z
-
-# Do not ignore files inside assets/
-!common-assets/
-!common-assets/**
 
 # Models, caches, environments, and build outputs
 models/

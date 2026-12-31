@@ -8,15 +8,15 @@ from typing import Any
 
 import requests
 
-from engine.utils import ASSETS_DIR
+from engine.utils import COMMON_ASSETS_DIR
 
 API_BASE = "https://api.polyhaven.com"
-USER_AGENT = "reel-factory/3.0 (https://github.com/JagadeeshNarni/ai-agent)"
+USER_AGENT = "reel-factory/4.0 (https://github.com/JagadeeshNarni/ai-agent)"
 
-ENV_DIR = ASSETS_DIR / "env"
+ENV_DIR = COMMON_ASSETS_DIR / "env"
 HDRI_DIR = ENV_DIR / "hdri"
 TEX_DIR = ENV_DIR / "textures"
-MODEL_DIR = ENV_DIR / "models"
+MODEL_DIR = COMMON_ASSETS_DIR / "foliage"
 
 HDRI_PRESET_SLUGS: dict[str, list[str]] = {
     "golden_hour": ["kloofendal_48d_partly_cloudy_puresky", "kiara_1_dawn", "golden_bay"],

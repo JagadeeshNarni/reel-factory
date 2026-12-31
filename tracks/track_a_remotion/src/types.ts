@@ -94,6 +94,7 @@ export interface EpisodeManifest {
   voice: string;
   palette: EpisodePalette;
   use_felt_filter: boolean;
+  show_top_hud?: boolean;
   debug_safe_zones: boolean;
   audio_file: string;
   captions_file: string;

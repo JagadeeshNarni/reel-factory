@@ -19,94 +19,110 @@ def _box(bm: bmesh.types.BMesh, size: tuple[float, float, float], loc: tuple[flo
 
 
 def build_dravidian_gopuram(
-    location: tuple[float, float, float] = (0.0, 0.0, -1.65),
-    scale: float = 1.0,
+    location: tuple[float, float, float] = (0.0, 0.0, 0.0),
+    target_height_m: float = 42.0,
     prefix: str = "DravidianGopuram",
-    stucco_palette: list[str] | None = None,
 ) -> list[bpy.types.Object]:
-    """Build an authentic tapered Dravidian Gopuram with carved stone adhishthana plinth,
-    recessed kudu arches, corner kuta/sala pavilions, barrel-vaulted shala roof, and golden kalasams.
-    Strictly avoids flat orange-striped lasagna stacks.
+    """Build a massive real-world 42m tall Dravidian South Gopuram (1 BU = 1m) with
+    weathered dark granite base tier, vibrant multi-colored Dravidian pigments
+    (deep crimson, temple blue, gold, emerald, ivory, terracotta), deep dark alcoves,
+    barrel-vaulted shala roof, and 9 golden kalasams.
     """
-    stone = materials.make_weathered_stone(f"{prefix}_Granite", "#9C8468", "#4D3D2D", bump_strength=0.38, scale=10.0)
-    dark_stone = materials.make_weathered_stone(f"{prefix}_Recess", "#3F3124", "#211912", bump_strength=0.30, scale=14.0)
-    stucco = materials.make_dravidian_stucco(
-        f"{prefix}_Stucco",
-        palette=stucco_palette or ["#B84A39", "#D9A441", "#266D73", "#8E3B46"],
-    )
+    s = target_height_m / 42.0
+
+    granite_dark = materials.make_weathered_stone(f"{prefix}_Granite", "#5A4D40", "#2C241D", bump_strength=0.42, scale=4.0)
+    recess_mat = materials.make_weathered_stone(f"{prefix}_Alcove", "#221A14", "#100C09", bump_strength=0.30, scale=6.0)
     gold = materials.make_gold_leaf(f"{prefix}_Gold")
 
-    lx, ly, lz = location
-    s = scale
-    bm_stone = bmesh.new()
+    tier_pigments = [
+        materials.make_weathered_stone(f"{prefix}_Crimson", "#A62624", "#631312", bump_strength=0.38, scale=8.0),
+        materials.make_weathered_stone(f"{prefix}_TempleBlue", "#1D5B79", "#0E3447", bump_strength=0.38, scale=8.0),
+        materials.make_weathered_stone(f"{prefix}_OchreGold", "#D49A2A", "#8A5E12", bump_strength=0.38, scale=8.0),
+        materials.make_weathered_stone(f"{prefix}_Emerald", "#266941", "#133D24", bump_strength=0.38, scale=8.0),
+        materials.make_weathered_stone(f"{prefix}_IvoryStucco", "#DFD2B5", "#9B8D72", bump_strength=0.36, scale=8.0),
+        materials.make_weathered_stone(f"{prefix}_Terracotta", "#B84A2C", "#702814", bump_strength=0.38, scale=8.0),
+    ]
+
+    bm_granite = bmesh.new()
     bm_recess = bmesh.new()
-    bm_stucco = bmesh.new()
     bm_gold = bmesh.new()
+    bm_pigments = [bmesh.new() for _ in tier_pigments]
 
-    # 1. Carved granite base plinth (adhishthana) with deep central gateway & side pilasters
-    _box(bm_stone, (2.95 * s, 1.80 * s, 0.22 * s), (lx, ly, lz + 0.11 * s))
-    for sx in (-0.98 * s, 0.98 * s):
-        _box(bm_stone, (0.94 * s, 1.56 * s, 1.15 * s), (lx + sx, ly, lz + 0.78 * s))
-        # Vertical temple pilasters along front facade
-        for px in (-0.28 * s, 0.0, 0.28 * s):
-            _box(bm_stone, (0.12 * s, 0.16 * s, 1.10 * s), (lx + sx + px, ly - 0.80 * s, lz + 0.78 * s))
-    # Deep shadowed doorway interior
-    _box(bm_recess, (0.98 * s, 1.44 * s, 1.12 * s), (lx, ly + 0.04 * s, lz + 0.76 * s))
-    # Overhanging granite cornice (kapota)
-    _box(bm_stone, (3.08 * s, 1.88 * s, 0.24 * s), (lx, ly, lz + 1.46 * s))
+    # 1. Massive dark granite base plinth (10.5m tall, 25m wide, 15m deep) with 7.6m central gateway
+    _box(bm_granite, (25.0 * s, 15.0 * s, 1.4 * s), (0.0, 0.0, 0.7 * s))
+    for sx in (-8.2 * s, 8.2 * s):
+        _box(bm_granite, (8.0 * s, 13.4 * s, 8.2 * s), (sx, 0.0, 5.5 * s))
+        for px in (-2.6 * s, 0.0, 2.6 * s):
+            _box(bm_granite, (0.9 * s, 1.2 * s, 7.8 * s), (sx + px, -6.9 * s, 5.5 * s))
+    _box(bm_recess, (8.4 * s, 12.6 * s, 7.6 * s), (0.0, 0.2 * s, 5.2 * s))
+    _box(bm_granite, (26.2 * s, 15.8 * s, 1.6 * s), (0.0, 0.0, 10.4 * s))
 
-    # 2. 7 tapered architectural tiers with recessed central kudu arches + corner kuta & mid-wall sala shrines
-    tiers = 7
-    z_cursor = lz + 1.62 * s
+    # 2. 9 tapered architectural tiers rising from 11.2m -> 37.6m
+    tiers = 9
+    z_cursor = 11.2 * s
     for t in range(tiers):
         frac = t / float(tiers)
-        w = 2.68 * s * (1.0 - frac * 0.58)
-        d = 1.48 * s * (1.0 - frac * 0.56)
-        th = (0.38 - frac * 0.06) * s
+        w = 22.8 * s * (1.0 - frac * 0.58)
+        d = 12.8 * s * (1.0 - frac * 0.56)
+        th = (3.15 - frac * 0.55) * s
 
-        # Core recessed tier wall
-        _box(bm_stone, (w * 0.94, d * 0.92, th), (lx, ly, z_cursor + th * 0.5))
-        # Recessed central kudu shrine niche (front & back)
-        _box(bm_recess, (w * 0.22, d * 0.98, th * 0.78), (lx, ly, z_cursor + th * 0.45))
+        _box(bm_granite, (w * 0.94, d * 0.92, th), (0.0, 0.0, z_cursor + th * 0.5))
+        _box(bm_recess, (w * 0.20, d * 0.98, th * 0.80), (0.0, 0.0, z_cursor + th * 0.46))
 
-        # Sculpted corner kutas (mini domed pavilions) + mid-wall salas (mini barrel roofs)
-        for cx in (-0.46, -0.22, 0.22, 0.46):
+        shrine_xs = (-0.46, -0.30, -0.15, 0.15, 0.30, 0.46)
+        for s_idx, cx in enumerate(shrine_xs):
+            pig_idx = (t * 2 + s_idx) % len(bm_pigments)
+            bm_p = bm_pigments[pig_idx]
             for cy_sign in (-1.0, 1.0):
-                px = lx + cx * w
-                py = ly + cy_sign * (d * 0.48)
-                pw = w * (0.14 if abs(cx) > 0.35 else 0.16)
-                _box(bm_stucco, (pw, 0.16 * s, th * 0.88), (px, py, z_cursor + th * 0.48))
-                # Mini pyramidal kuta cap on each shrine
+                px = cx * w
+                py = cy_sign * (d * 0.48)
+                pw = w * (0.12 if abs(cx) > 0.35 else 0.13)
+                _box(bm_p, (pw, 1.25 * s, th * 0.86), (px, py, z_cursor + th * 0.48))
                 bmesh.ops.create_cone(
-                    bm_stucco, cap_ends=True, cap_tris=False, segments=4,
-                    radius1=pw * 0.65, radius2=pw * 0.12, depth=th * 0.46,
-                    matrix=Matrix.Translation((px, py, z_cursor + th * 1.02)) @ Matrix.Rotation(math.radians(45), 4, "Z")
+                    bm_p, cap_ends=True, cap_tris=False, segments=4,
+                    radius1=pw * 0.62, radius2=pw * 0.12, depth=th * 0.42,
+                    matrix=Matrix.Translation((px, py, z_cursor + th * 1.00)) @ Matrix.Rotation(math.radians(45), 4, "Z")
                 )
 
-        # Horizontal cornice ledge separating tiers
-        _box(bm_stone, (w * 1.03, d * 1.04, 0.07 * s), (lx, ly, z_cursor + th + 0.03 * s))
-        z_cursor += th + 0.06 * s
+        _box(bm_granite, (w * 1.03, d * 1.04, 0.38 * s), (0.0, 0.0, z_cursor + th + 0.18 * s))
+        z_cursor += th + 0.36 * s
 
-    # 3. Barrel-vaulted Shala crown roof (curved cylinder along X axis) + ornate gable ends
-    top_w = 1.05 * s
-    top_r = 0.34 * s
+    # 3. Barrel-vaulted Shala crown roof + 9 golden kalasams (-> 42.0m)
+    top_w = 9.4 * s
+    top_r = 2.4 * s
     bmesh.ops.create_cone(
-        bm_stucco, cap_ends=True, cap_tris=False, segments=18,
+        bm_pigments[2], cap_ends=True, cap_tris=False, segments=20,
         radius1=top_r, radius2=top_r, depth=top_w,
-        matrix=Matrix.Translation((lx, ly, z_cursor + top_r * 0.72)) @ Matrix.Rotation(math.radians(90), 4, "Y")
+        matrix=Matrix.Translation((0.0, 0.0, z_cursor + top_r * 0.72)) @ Matrix.Rotation(math.radians(90), 4, "Y")
     )
-    # 7 golden kalasam finials along the ridge
-    for k in range(-3, 4):
-        kx = lx + k * (top_w * 0.13)
+    for k in range(-4, 5):
+        kx = k * (top_w * 0.105)
         bmesh.ops.create_cone(
             bm_gold, cap_ends=True, cap_tris=False, segments=14,
-            radius1=0.042 * s, radius2=0.010 * s, depth=0.26 * s,
-            matrix=Matrix.Translation((kx, ly, z_cursor + top_r * 1.65))
+            radius1=0.28 * s, radius2=0.06 * s, depth=1.85 * s,
+            matrix=Matrix.Translation((kx, 0.0, z_cursor + top_r * 1.68))
         )
 
-    return [
-        safe_bpy.link_bmesh_object(f"{prefix}_Stone", bm_stone, material=stone, smooth=False),
-        safe_bpy.link_bmesh_object(f"{prefix}_Recess", bm_recess, material=dark_stone, smooth=False),
-        safe_bpy.link_bmesh_object(f"{prefix}_Stucco", bm_stucco, material=stucco, smooth=False),
-        safe_bpy.link_bmesh_object(f"{prefix}_Kalasams", bm_gold, material=gold, smooth=True),
-    ]
+    root = bpy.data.objects.new(prefix, None)
+    root.location = location
+    bpy.context.scene.collection.objects.link(root)
+
+    objs: list[bpy.types.Object] = [root]
+    for name_s, bm, mat, sm in (
+        ("Granite", bm_granite, granite_dark, False),
+        ("Alcoves", bm_recess, recess_mat, False),
+        ("Kalasams", bm_gold, gold, True),
+    ):
+        o = safe_bpy.link_bmesh_object(f"{prefix}_{name_s}", bm, material=mat, smooth=sm)
+        o.parent = root
+        objs.append(o)
+
+    for idx, (bm_p, mat_p) in enumerate(zip(bm_pigments, tier_pigments)):
+        if len(bm_p.verts) > 0:
+            o = safe_bpy.link_bmesh_object(f"{prefix}_Pigment{idx}", bm_p, material=mat_p, smooth=False)
+            o.parent = root
+            objs.append(o)
+        else:
+            bm_p.free()
+
+    return objs

@@ -197,7 +197,92 @@ def fetch_osm_layout(
         f"[map_builder] Saved OSM 3D layout -> {out_path} "
         f"(buildings={len(buildings)}, roads={len(roads)}, water={len(water_bodies)})"
     )
+    # Also fetch matching top-down satellite/imagery ortho map for Blender ground draping
+    try:
+        fetch_ground_ortho(episode_id, place_name, lat=lat, lon=lon, radius_m=radius_m)
+    except Exception as exc:
+        print(f"[map_builder] Ortho imagery note: {exc}")
     return out_path
+
+
+def fetch_ground_ortho(
+    episode_id: str,
+    place_name: str,
+    lat: float | None = None,
+    lon: float | None = None,
+    radius_m: int = 400,
+    zoom: int = 17,
+) -> Path:
+    """Fetch top-down Esri World Imagery satellite tiles into workspace/<id>/maps/ground_ortho.png
+    with exact metric geo bounds (ground_ortho_meta.json) for 1:1 Blender terrain draping.
+    """
+    from io import BytesIO
+
+    ep_dir = ensure_episode_workspace(episode_id)
+    maps_dir = ep_dir / "maps"
+    maps_dir.mkdir(exist_ok=True)
+
+    if lat is None or lon is None:
+        lat, lon = geocode_place(place_name)
+
+    cx, cy = _latlon_to_tile_xy(lat, lon, zoom)
+    half_tiles = 2  # 5x5 grid = 1280x1280 crisp ortho
+    x0 = int(math.floor(cx)) - half_tiles
+    y0 = int(math.floor(cy)) - half_tiles
+    x1 = x0 + half_tiles * 2
+    y1 = y0 + half_tiles * 2
+    cols = x1 - x0 + 1
+    rows = y1 - y0 + 1
+
+    canvas = Image.new("RGB", (cols * 256, rows * 256), (92, 84, 72))
+    headers = {"User-Agent": USER_AGENT}
+    fetched = 0
+
+    for tx in range(x0, x1 + 1):
+        for ty in range(y0, y1 + 1):
+            urls = [
+                f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{zoom}/{ty}/{tx}",
+                f"https://a.tile.opentopomap.org/{zoom}/{tx}/{ty}.png",
+            ]
+            for url in urls:
+                try:
+                    resp = requests.get(url, headers=headers, timeout=15)
+                    if resp.status_code == 200 and len(resp.content) > 1500:
+                        tile = Image.open(BytesIO(resp.content)).convert("RGB")
+                        canvas.paste(tile, ((tx - x0) * 256, (ty - y0) * 256))
+                        fetched += 1
+                        break
+                except Exception:
+                    continue
+
+    out_png = maps_dir / "ground_ortho.png"
+    canvas.save(out_png)
+
+    # Exact meters per tile at this latitude & zoom
+    earth_circ_m = 40_075_016.686
+    m_per_tile = (earth_circ_m * math.cos(math.radians(lat))) / (2.0 ** zoom)
+    width_m = cols * m_per_tile
+    height_m = rows * m_per_tile
+    # Offset of image center relative to (lat, lon) in local meters
+    img_cx_tile = (x0 + x1 + 1) * 0.5
+    img_cy_tile = (y0 + y1 + 1) * 0.5
+    offset_x_m = (img_cx_tile - cx) * m_per_tile
+    offset_y_m = (cy - img_cy_tile) * m_per_tile
+
+    meta = {
+        "place_name": place_name,
+        "center": {"lat": lat, "lon": lon},
+        "zoom": zoom,
+        "tiles_fetched": fetched,
+        "image_size_px": [canvas.width, canvas.height],
+        "width_m": round(width_m, 2),
+        "height_m": round(height_m, 2),
+        "offset_x_m": round(offset_x_m, 2),
+        "offset_y_m": round(offset_y_m, 2),
+    }
+    (maps_dir / "ground_ortho_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"[map_builder] Saved top-down ortho imagery ({canvas.width}x{canvas.height}, {width_m:.0f}m x {height_m:.0f}m) -> {out_png}")
+    return out_png
 
 
 def _latlon_to_tile_xy(lat: float, lon: float, zoom: int) -> tuple[float, float]:

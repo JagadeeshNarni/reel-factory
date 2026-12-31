@@ -9,11 +9,8 @@ import {
   useVideoConfig,
 } from 'remotion';
 import {CaptionBar} from '../components/CaptionBar';
-import {CounterOverlay} from '../components/CounterOverlay';
 import {FeltFilter} from '../components/FeltFilter';
 import {SafeZoneDebug} from '../components/SafeZoneDebug';
-import {SeriesBadge} from '../components/SeriesBadge';
-import {TitlePill} from '../components/TitlePill';
 import {getFontStack} from '../fonts';
 import {ActiveEpisodeProps, EpisodePalette} from '../types';
 import {Beat2DStage} from './TrackA_2D';
@@ -70,28 +67,18 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
                   />
                 )}
 
-                {/* Subtle bottom gradient for caption contrast */}
+                {/* Subtle bottom gradient for subtitle legibility */}
                 <div
                   style={{
                     position: 'absolute',
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    height: 540,
+                    height: 460,
                     background:
-                      'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(5,10,20,0.78) 100%)',
+                      'linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(5,10,20,0.72) 100%)',
                     pointerEvents: 'none',
                   }}
-                />
-                <TitlePill
-                  text={beat.on_screen_pill}
-                  palette={palette}
-                  fontFamily={fonts.display}
-                />
-                <CounterOverlay
-                  value={beat.counter_overlay}
-                  palette={palette}
-                  fontFamily={fonts.display}
                 />
               </AbsoluteFill>
             ) : (
@@ -110,7 +97,7 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
         <Audio src={staticFile(`active_episode/${manifest.audio_file}`)} />
       )}
 
-      <SeriesBadge badge={manifest.series_badge} palette={manifest.palette} fontFamily={fonts.display} />
+      {/* v4.0 Clean Cinematic Frame: bottom subtitles ONLY (zero top HUD pills or badges) */}
       <CaptionBar captions={captions} palette={manifest.palette} fontFamily={fonts.body} />
       <SafeZoneDebug enabled={manifest.debug_safe_zones} />
     </AbsoluteFill>

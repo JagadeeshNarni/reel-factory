@@ -11,16 +11,18 @@ from typing import Any
 import requests
 
 from engine.ref_fetcher import load_refs_manifest
-from engine.utils import ASSETS_DIR, WORKSPACE_DIR, ensure_episode_workspace, load_yaml
+from engine.utils import ASSETS_DIR, COMMON_ASSETS_DIR, WORKSPACE_DIR, ensure_episode_workspace, load_yaml
 
 
 def _find_local_glb(prop_name: str, episode_id: str, series_id: str | None) -> Path | None:
     search_dirs = [
+        ASSETS_DIR / "hero_props",
+        ASSETS_DIR,
         WORKSPACE_DIR / episode_id / "assets",
-        ASSETS_DIR / "3d" / "hero_props",
+        COMMON_ASSETS_DIR / "hero_props",
     ]
     if series_id:
-        search_dirs.insert(1, WORKSPACE_DIR / series_id / "shared_assets")
+        search_dirs.insert(2, WORKSPACE_DIR / series_id / "shared_assets")
     for folder in search_dirs:
         if not folder.exists():
             continue
@@ -103,7 +105,7 @@ def generate_hero_meshes(
     assets_out = (
         WORKSPACE_DIR / series_id / "shared_assets"
         if series_id
-        else ep_dir / "assets"
+        else ASSETS_DIR / "hero_props"
     )
     assets_out.mkdir(parents=True, exist_ok=True)
 

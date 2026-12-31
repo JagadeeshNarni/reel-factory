@@ -203,59 +203,131 @@ created_at: "{manifest.created_at}"
 """
 
 
-def _render_companion_txt(manifest: EpisodeManifest, social: SocialUploadPackage) -> str:
+def _render_companion_txt(
+    manifest: EpisodeManifest,
+    social: SocialUploadPackage,
+    qa_log: dict,
+    cast_manifest: dict,
+) -> str:
     ig = social.instagram
     tw = social.twitter
     yt = social.youtube
-    return f"""============================================================
-REEL-FACTORY UPLOAD PACK: {manifest.episode_id}
-Title: {manifest.title}
-Track: {manifest.selected_track} | Mode: {manifest.story_mode} | Duration: {manifest.duration_seconds}s
-============================================================
+    yt_header = "YOUTUBE 16:9 VIDEO" if manifest.format == "youtube" else "YOUTUBE SHORTS"
+    series_str = (
+        f"{manifest.series_id} (Part {manifest.part_number}/{manifest.total_parts})"
+        if manifest.series_id and manifest.part_number and manifest.total_parts
+        else "Standalone"
+    )
+    narration_full = " ".join(b.narration.strip() for b in manifest.beats)
 
-[1] INSTAGRAM REELS
-Hook ({len(ig.hook_line)}/125): {ig.hook_line}
-Cover: {ig.cover_frame_timestamp_sec}s | Text: {ig.cover_text}
-Topics: {", ".join(ig.topics)}
-AI Disclosure: {ig.ai_disclosure_note}
+    beat_lines: list[str] = []
+    chapters: list[str] = []
+    for b in manifest.beats:
+        sc = b.scene_cast
+        cast_note = ""
+        if sc:
+            h_str = ", ".join(f"{h.role}x{h.count}" for h in sc.humans) or "none"
+            cast_note = f" | env={sc.environment_type}, humans=[{h_str}], vfx={sc.vfx}"
+        beat_lines.append(
+            f"  Beat {b.index:02d} [{b.role}] {b.start_sec:.2f}s-{b.end_sec:.2f}s "
+            f"({b.visual_mode} / {b.camera_hint}){cast_note}"
+        )
+        chapters.append(f"{_format_chapter_ts(b.start_sec)} {b.on_screen_pill or f'Part {b.index}'}")
 
---- Caption ---
+    asset_sources: list[str] = []
+    for group in ("humans", "animals", "foliage", "hero_props"):
+        for k, info in (cast_manifest.get(group) or {}).items():
+            if isinstance(info, dict):
+                asset_sources.append(f"  - {group}/{k}: {info.get('source')} ({info.get('path') or 'procedural'})")
+    if not asset_sources:
+        asset_sources = ["  - Procedural & common-assets/ defaults"]
+
+    chapters_txt = (
+        "\n--- Auto-Generated Chapters ---\n" + "\n".join(chapters) + "\n"
+        if manifest.format == "youtube"
+        else ""
+    )
+
+    return f"""=== 1. VIDEO SUMMARY ===
+Episode ID   : {manifest.episode_id}
+Title        : {manifest.title}
+Format       : {manifest.format} ({manifest.width}x{manifest.height} @ {manifest.fps}fps)
+Duration     : {manifest.duration_seconds}s
+Language     : {manifest.language}
+Story Mode   : {manifest.story_mode}
+Track        : {manifest.selected_track} ({manifest.composition_id})
+Series       : {series_str}
+TTS Backend  : {manifest.tts_backend} ({manifest.voice})
+QA Status    : {qa_log.get('status', manifest.qa_status)}
+Created At   : {manifest.created_at}
+
+=== 2. INSTAGRAM REELS ===
+Hook ({len(ig.hook_line)}/125 chars):
+{ig.hook_line}
+
+Caption ({len(ig.caption)}/2200 chars):
 {ig.caption}
 
---- First Comment ---
-{ig.first_comment_cta or ''}
+Hashtags ({len(ig.hashtags)}): {" ".join(ig.hashtags)}
+Cover Timestamp: {ig.cover_frame_timestamp_sec}s | Cover Text: {ig.cover_text}
+Topics         : {", ".join(ig.topics)}
+Location       : {ig.location_suggestion or "None"}
+First Comment  : {ig.first_comment_cta or "None"}
+AI Disclosure  : {ig.ai_disclosure_note}
 
-============================================================
-[2] X (TWITTER)
-Weighted Chars: {twitter_weighted_length(tw.post_text)}/280 | Reply Setting: {tw.reply_setting}
-Video Title: {tw.video_title}
-
---- Post ---
+=== 3. X (TWITTER) ===
+Post ({twitter_weighted_length(tw.post_text)}/280 weighted chars):
 {tw.post_text}
 
---- Reply / CTA ---
-{tw.reply_thread_or_cta or ''}
+Hashtags       : {" ".join(tw.hashtags)}
+Optional Reply ({twitter_weighted_length(tw.reply_thread_or_cta or '')}/280 weighted chars):
+{tw.reply_thread_or_cta or ""}
 
-============================================================
-[3] YOUTUBE SHORTS
-Title ({len(yt.title)}/100): {yt.title}
-Category: {yt.category} | Made for Kids: {yt.made_for_kids}
-Altered/Synthetic: {yt.altered_synthetic_content} ({yt.altered_synthetic_reason})
-Thumbnail: {yt.thumbnail_frame_timestamp_sec}s | Text: {yt.thumbnail_text}
+Media Studio Title      : {tw.video_title}
+Media Studio Description: {tw.video_description}
+Caption / Alt Note      : {tw.alt_or_caption_note}
+Reply Setting           : {tw.reply_setting}
 
---- Description ---
+=== 4. {yt_header} ===
+Title ({len(yt.title)}/100 chars):
+{yt.title}
+
+Description ({len(yt.description.encode('utf-8'))}/5000 UTF-8 bytes):
 {yt.description}
-
---- Tags ({len(', '.join(yt.tags))}/500) ---
+{chapters_txt}
+Tags ({len(', '.join(yt.tags))}/500 chars):
 {", ".join(yt.tags)}
 
---- Pinned Comment ---
-{yt.pinned_comment_cta}
+Category            : {yt.category}
+Audience            : Made for Kids = {yt.made_for_kids}
+Synthetic Disclosure: {yt.altered_synthetic_content} ({yt.altered_synthetic_reason})
+Thumbnail Timestamp : {yt.thumbnail_frame_timestamp_sec}s | Text: {yt.thumbnail_text}
+Pinned Comment CTA  : {yt.pinned_comment_cta}
+Language & Captions : {yt.language_and_captions}
+
+=== 5. FULL SPOKEN SCRIPT, SCENE CAST, QA LOG & REBUILD ===
+--- Full Spoken Script ---
+{narration_full}
+
+--- Beat & Scene Cast Timeline ---
+{chr(10).join(beat_lines)}
+
+--- Resolved Assets (assets/ vs common-assets/) ---
+{chr(10).join(asset_sources)}
+
+--- QA Log ---
+Status         : {qa_log.get('status', manifest.qa_status)}
+Beats Inspected: {qa_log.get('beats_inspected', len(manifest.beats))}
+Contact Sheet  : {qa_log.get('contact_sheet', f'workspace/{manifest.episode_id}/qa_contact_sheet.png')}
+QA Flags       : {qa_log.get('anti_primitive_flags', [])}
+
+--- Rebuild Command ---
+python -m engine.cli rebuild --id {manifest.episode_id} --beat 1
 """
 
 
 def package_episode(episode_id: str, write_txt: bool = True) -> dict[str, Path]:
-    """Export output/<id>.mp4, paired output/<id>.md, and optional output/<id>.txt."""
+    """Export output/<id>.mp4 + strictly paired output/<id>.txt ONLY (v4.0: zero .md file)."""
     ep_dir = ensure_episode_workspace(episode_id)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -264,9 +336,7 @@ def package_episode(episode_id: str, write_txt: bool = True) -> dict[str, Path]:
         raise FileNotFoundError(f"Missing {manifest_path}. Run stage/render first.")
     manifest = EpisodeManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
 
-    # Re-validate social metadata strictly via Pydantic before packaging
     social = load_social(episode_id)
-    brief = load_story_brief(episode_id)
 
     src_mp4 = ep_dir / f"{episode_id}.mp4"
     if not src_mp4.exists():
@@ -277,30 +347,30 @@ def package_episode(episode_id: str, write_txt: bool = True) -> dict[str, Path]:
     out_mp4 = OUTPUT_DIR / f"{episode_id}.mp4"
     shutil.copy2(src_mp4, out_mp4)
 
-    story_md_path = ep_dir.parent.parent / "scripts" / f"{episode_id}_story.md"
-    brief_md = (
-        story_md_path.read_text(encoding="utf-8")
-        if story_md_path.exists()
-        else f"**Topic:** {brief.topic}\n\n{brief.premise}"
-    )
     qa_log_path = ep_dir / "qa_log.json"
     qa_log = (
         json.loads(qa_log_path.read_text(encoding="utf-8"))
         if qa_log_path.exists()
         else {}
     )
+    cast_path = ep_dir / "cast_manifest.json"
+    cast_manifest = (
+        json.loads(cast_path.read_text(encoding="utf-8"))
+        if cast_path.exists()
+        else {}
+    )
 
-    out_md = OUTPUT_DIR / f"{episode_id}.md"
-    out_md.write_text(
-        _render_companion_md(manifest, social, brief_md, qa_log),
+    # Strictly .txt ONLY — remove any stale .md file if one existed from earlier versions
+    stale_md = OUTPUT_DIR / f"{episode_id}.md"
+    if stale_md.exists():
+        stale_md.unlink()
+
+    out_txt = OUTPUT_DIR / f"{episode_id}.txt"
+    out_txt.write_text(
+        _render_companion_txt(manifest, social, qa_log, cast_manifest),
         encoding="utf-8",
     )
 
-    outputs: dict[str, Path] = {"mp4": out_mp4, "md": out_md}
-    if write_txt:
-        out_txt = OUTPUT_DIR / f"{episode_id}.txt"
-        out_txt.write_text(_render_companion_txt(manifest, social), encoding="utf-8")
-        outputs["txt"] = out_txt
-
-    print(f"[packager] Packaged outputs: {', '.join(str(p) for p in outputs.values())}")
+    outputs: dict[str, Path] = {"mp4": out_mp4, "txt": out_txt}
+    print(f"[packager] Packaged v4.0 outputs (.mp4 + .txt ONLY): {', '.join(str(p) for p in outputs.values())}")
     return outputs

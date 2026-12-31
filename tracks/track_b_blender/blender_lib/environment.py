@@ -16,18 +16,17 @@ from blender_lib.safe_bpy import link_bmesh_object
 
 def _find_cached_hdri(preset: str, repo_root: Path | None = None) -> Path | None:
     root = repo_root or Path(__file__).resolve().parent.parent.parent.parent
-    hdri_dir = root / "assets" / "env" / "hdri"
-    if not hdri_dir.exists():
-        return None
-    for ext in (".hdr", ".exr"):
-        cand = hdri_dir / f"{preset}{ext}"
-        if cand.is_file() and cand.stat().st_size > 10_000:
-            return cand
-    # Fall back to any cached HDRI in assets/env/hdri/
-    for ext in ("*.hdr", "*.exr"):
-        matches = sorted(hdri_dir.glob(ext))
-        if matches:
-            return matches[0]
+    for hdri_dir in (root / "common-assets" / "env" / "hdri", root / "assets" / "env" / "hdri"):
+        if not hdri_dir.exists():
+            continue
+        for ext in (".hdr", ".exr"):
+            cand = hdri_dir / f"{preset}{ext}"
+            if cand.is_file() and cand.stat().st_size > 10_000:
+                return cand
+        for ext in ("*.hdr", "*.exr"):
+            matches = sorted(hdri_dir.glob(ext))
+            if matches:
+                return matches[0]
     return None
 
 
@@ -92,19 +91,26 @@ def setup_sky_and_atmosphere(
 
 
 def _configure_cinematic_color_and_bloom(scene: bpy.types.Scene) -> None:
-    """Enable AgX Medium High Contrast, EEVEE AO/shadows, and subtle compositor glare for fire/divine glow."""
+    """Enable AgX Medium High Contrast, calibrated exposure (-0.22), EEVEE raytracing/AO/shadows,
+    and compositor Fog Glow (threshold 1.8 so only fire/lamps/gold glow).
+    """
     try:
         scene.view_settings.view_transform = "AgX"
         scene.view_settings.look = "AgX - Medium High Contrast"
     except Exception:
         pass
-    scene.view_settings.exposure = 0.1
+    scene.view_settings.exposure = -0.22
 
     if hasattr(scene, "eevee"):
         if hasattr(scene.eevee, "use_shadows"):
             scene.eevee.use_shadows = True
         if hasattr(scene.eevee, "use_gtao"):
             scene.eevee.use_gtao = True
+        if hasattr(scene.eevee, "use_raytracing"):
+            try:
+                scene.eevee.use_raytracing = True
+            except Exception:
+                pass
 
     try:
         scene.use_nodes = True
@@ -115,7 +121,7 @@ def _configure_cinematic_color_and_bloom(scene: bpy.types.Scene) -> None:
             if rl and comp:
                 glare = nt.nodes.new("CompositorNodeGlare")
                 glare.glare_type = "FOG_GLOW"
-                glare.threshold = 1.4
+                glare.threshold = 1.8
                 glare.size = 7
                 nt.links.new(rl.outputs["Image"], glare.inputs["Image"])
                 nt.links.new(glare.outputs["Image"], comp.inputs["Image"])
@@ -125,24 +131,24 @@ def _configure_cinematic_color_and_bloom(scene: bpy.types.Scene) -> None:
 
 def build_horizon_courtyard(
     style: str = "explainer_3d",
-    ground_z: float = -1.65,
+    ground_z: float = 0.0,
 ) -> bpy.types.Object:
-    """Create a large weathered stone courtyard plane extending toward the horizon."""
+    """Create a large metric weathered stone courtyard plane (360m) extending toward the horizon."""
     bm = bmesh.new()
     bmesh.ops.create_grid(
         bm,
         x_segments=12,
         y_segments=12,
-        size=45.0,
+        size=360.0,
         matrix=Matrix.Translation((0.0, 0.0, ground_z)),
     )
     if style == "mythology_3d":
         mat = make_weathered_stone(
-            "CourtyardSandstone", "#7A5B42", "#3D2B1F", bump_strength=0.30, scale=14.0
+            "CourtyardSandstone", "#7A624B", "#3E2F23", bump_strength=0.28, scale=4.0
         )
     else:
         mat = make_weathered_stone(
-            "StudioFloorSlate", "#3A4659", "#1B2230", bump_strength=0.18, scale=12.0
+            "StudioFloorSlate", "#3A4659", "#1B2230", bump_strength=0.18, scale=6.0
         )
     return link_bmesh_object("HorizonCourtyard", bm, material=mat, smooth=False)
 
@@ -150,19 +156,19 @@ def build_horizon_courtyard(
 def setup_environment(
     scene: bpy.types.Scene,
     style: str = "explainer_3d",
-    ground_z: float = -1.65,
+    ground_z: float = 0.0,
     hdri_preset: str = "golden_hour",
     repo_root: Path | None = None,
 ) -> bpy.types.Object:
-    """Apply Poly Haven HDRI sky (or Nishita fallback) + courtyard ground + warm rim sun + AgX contrast."""
+    """Apply Poly Haven HDRI sky (from common-assets/env/) + metric courtyard + warm rim sun + AgX cinema."""
     setup_sky_and_atmosphere(scene, style=style, hdri_preset=hdri_preset, repo_root=repo_root)
     _configure_cinematic_color_and_bloom(scene)
     ground = build_horizon_courtyard(style=style, ground_z=ground_z)
 
     sun_data = bpy.data.lights.new("EnvSun_Data", type="SUN")
-    sun_data.energy = 2.8 if style == "mythology_3d" else 2.2
-    sun_data.color = (1.0, 0.86, 0.66) if style == "mythology_3d" else (0.95, 0.97, 1.0)
-    sun_data.angle = math.radians(3.0)
+    sun_data.energy = 2.6 if style == "mythology_3d" else 2.2
+    sun_data.color = (1.0, 0.85, 0.64) if style == "mythology_3d" else (0.95, 0.97, 1.0)
+    sun_data.angle = math.radians(2.8)
     sun_obj = bpy.data.objects.new("EnvSun", sun_data)
     sun_obj.rotation_euler = (math.radians(48), math.radians(14), math.radians(40))
     scene.collection.objects.link(sun_obj)

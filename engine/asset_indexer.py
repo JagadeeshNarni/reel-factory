@@ -14,25 +14,36 @@ from typing import Any
 from engine.utils import (
     ASSETS_DIR,
     BLENDER_LIB_DIR,
+    COMMON_ASSETS_DIR,
     REPO_ROOT,
     WORKSPACE_DIR,
     resolve_blender,
     run_cmd,
 )
 
-CATALOG_PATH = ASSETS_DIR / "asset_catalog.json"
+CATALOG_PATH = COMMON_ASSETS_DIR / "asset_catalog.json"
 STAGING_DIR = WORKSPACE_DIR / "_asset_staging"
 
+FLAT_3D_CATEGORIES = (
+    "characters",
+    "animations",
+    "animals",
+    "foliage",
+    "weapons_props",
+    "structures",
+    "hero_props",
+)
+
 STANDARD_DIRS = [
-    ASSETS_DIR / "3d" / "characters",
-    ASSETS_DIR / "3d" / "animations",
-    ASSETS_DIR / "3d" / "animals",
-    ASSETS_DIR / "3d" / "foliage",
-    ASSETS_DIR / "3d" / "weapons_props",
-    ASSETS_DIR / "3d" / "structures",
-    ASSETS_DIR / "3d" / "hero_props",
-    ASSETS_DIR / "env" / "hdri",
-    ASSETS_DIR / "env" / "textures",
+    COMMON_ASSETS_DIR / "characters",
+    COMMON_ASSETS_DIR / "animations",
+    COMMON_ASSETS_DIR / "animals",
+    COMMON_ASSETS_DIR / "foliage",
+    COMMON_ASSETS_DIR / "weapons_props",
+    COMMON_ASSETS_DIR / "structures",
+    COMMON_ASSETS_DIR / "hero_props",
+    COMMON_ASSETS_DIR / "env" / "hdri",
+    COMMON_ASSETS_DIR / "env" / "textures",
 ]
 
 MODEL_EXTS = {".glb", ".gltf", ".fbx", ".obj", ".blend"}
@@ -283,7 +294,7 @@ def ingest_assets(
 
     for hdr in loose_hdris:
         clean_name = clean_snake_name(hdr.stem)
-        dest = _unique_dest(ASSETS_DIR / "env" / "hdri", clean_name, hdr.suffix.lower())
+        dest = _unique_dest(COMMON_ASSETS_DIR / "env" / "hdri", clean_name, hdr.suffix.lower())
         shutil.copy2(hdr, dest)
         category_counts["hdri"] += 1
         if len(category_samples["hdri"]) < 8:
@@ -297,7 +308,7 @@ def ingest_assets(
         hint = _pack_short_hint(pack_slug)
         clean_name = clean_snake_name(src.stem, pack_hint=hint)
         category = classify_model(rel_hint, clean_name)
-        target_dir = ASSETS_DIR / "3d" / category
+        target_dir = COMMON_ASSETS_DIR / category
         ext = src.suffix.lower()
 
         if ext == ".glb" or (is_mixamo and ext == ".fbx"):
@@ -364,16 +375,17 @@ def ingest_assets(
 
 
 def index_assets(probe_blender: bool = False, max_probe: int = 80) -> dict[str, Any]:
-    """Scan assets/3d/ and assets/env/ and write gitignored assets/asset_catalog.json."""
+    """Scan flat common-assets/{animals,animations,characters,foliage,hero_props,structures,weapons_props}
+    and common-assets/env/ into gitignored common-assets/asset_catalog.json.
+    """
     _ensure_standard_dirs()
     entries: list[dict[str, Any]] = []
 
-    # 1. Scan assets/3d/<category>/
-    base_3d = ASSETS_DIR / "3d"
-    for cat_dir in sorted(base_3d.iterdir()):
+    # 1. Scan flat common-assets/<category>/ directly (never nested under 3d/)
+    for category in FLAT_3D_CATEGORIES:
+        cat_dir = COMMON_ASSETS_DIR / category
         if not cat_dir.is_dir():
             continue
-        category = cat_dir.name
         for f in sorted(cat_dir.rglob("*")):
             if not f.is_file() or f.name == ".gitkeep":
                 continue
@@ -388,14 +400,15 @@ def index_assets(probe_blender: bool = False, max_probe: int = 80) -> dict[str, 
                     "name": f.stem,
                     "relative_path": rel,
                     "category": category,
+                    "scope": "common",
                     "format": ext,
                     "tags": tags,
                     "file_size_kb": round(f.stat().st_size / 1024.0, 1),
                 }
             )
 
-    # 2. Scan assets/env/hdri/
-    hdri_dir = ASSETS_DIR / "env" / "hdri"
+    # 2. Scan common-assets/env/hdri/
+    hdri_dir = COMMON_ASSETS_DIR / "env" / "hdri"
     if hdri_dir.exists():
         for f in sorted(hdri_dir.glob("*")):
             if f.is_file() and f.suffix.lower() in HDRI_EXTS:
@@ -406,14 +419,15 @@ def index_assets(probe_blender: bool = False, max_probe: int = 80) -> dict[str, 
                         "name": f.stem,
                         "relative_path": rel,
                         "category": "hdri",
+                        "scope": "common",
                         "format": f.suffix.lower().lstrip("."),
                         "tags": [t for t in tags if t],
                         "file_size_kb": round(f.stat().st_size / 1024.0, 1),
                     }
                 )
 
-    # 3. Scan assets/env/textures/<material_name>/
-    tex_dir = ASSETS_DIR / "env" / "textures"
+    # 3. Scan common-assets/env/textures/<material_name>/
+    tex_dir = COMMON_ASSETS_DIR / "env" / "textures"
     if tex_dir.exists():
         for mat_dir in sorted(tex_dir.iterdir()):
             if not mat_dir.is_dir():
@@ -429,6 +443,7 @@ def index_assets(probe_blender: bool = False, max_probe: int = 80) -> dict[str, 
                     "name": mat_dir.name,
                     "relative_path": rel,
                     "category": "textures",
+                    "scope": "common",
                     "format": "pbr_set",
                     "maps": maps,
                     "tags": [t for t in tags if t],

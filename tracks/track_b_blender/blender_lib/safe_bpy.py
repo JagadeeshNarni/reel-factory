@@ -148,8 +148,10 @@ def load_hero_prop(
     if not prop_name:
         return None
     search_dirs = [
+        repo_root / "assets" / "hero_props",
+        repo_root / "assets",
         episode_dir / "assets",
-        repo_root / "assets" / "3d" / "hero_props",
+        repo_root / "common-assets" / "hero_props",
     ]
     for folder in search_dirs:
         if not folder.exists():
