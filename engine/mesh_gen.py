@@ -14,6 +14,10 @@ from engine.ref_fetcher import load_refs_manifest
 from engine.utils import ASSETS_DIR, COMMON_ASSETS_DIR, WORKSPACE_DIR, ensure_episode_workspace, load_yaml
 
 
+class RealAssetRequiredError(RuntimeError):
+    """Raised in v4.6 when a real-mode hero landmark has no exact .glb and no Image-to-3D worker."""
+
+
 def _find_local_glb(prop_name: str, episode_id: str, series_id: str | None) -> Path | None:
     search_dirs = [
         ASSETS_DIR / "hero_props",
@@ -94,6 +98,7 @@ def generate_hero_meshes(
     backend_override: str | None = None,
     series_id: str | None = None,
     strict: bool = False,
+    allow_proxy_landmarks: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Resolve or generate textured .glb hero meshes for each referenced subject.
 
@@ -172,13 +177,16 @@ def generate_hero_meshes(
                     raise
                 print(f"[mesh_gen] Notice ({backend}): {exc}")
 
-        elif strict:
-            raise RuntimeError(
-                f"No .glb found for '{prop_name}' under local_drop. "
-                "Drop a .glb into assets/3d/hero_props/ or configure KAGGLE_3D_API_URL in .env."
+        elif strict or not allow_proxy_landmarks:
+            raise RealAssetRequiredError(
+                f"Real-world hero asset required for '{prop_name}' — refusing silent fake-box substitution.\n"
+                f"  Reference image : {ref_path}\n"
+                f"  Option A        : Drop exact textured .glb into assets/hero_props/{prop_name}.glb\n"
+                f"  Option B        : Start Kaggle 3D worker and set KAGGLE_3D_API_URL in .env\n"
+                f"  Option C        : Re-run with --allow-proxy-landmarks to explicitly allow a procedural proxy."
             )
 
-        # 3. Palette-matched multi-part textured architectural/stylized proxy spec (never bare primitives)
+        # 3. Palette-matched multi-part textured architectural/stylized proxy spec (only when explicitly allowed)
         proxy_spec_path = assets_out / f"{prop_name}_proxy_spec.json"
         proxy_spec = {
             "prop_name": prop_name,
@@ -189,7 +197,7 @@ def generate_hero_meshes(
             "action_notice": (
                 "No Image-to-3D backend configured or .glb dropped yet. "
                 "Set KAGGLE_3D_API_URL in .env (with DEFAULT_MESH_BACKEND=local_or_kaggle_api) "
-                "or drop a real textured .glb into assets/3d/hero_props/ for photoreal geometry."
+                "or drop a real textured .glb into assets/hero_props/ for photoreal geometry."
             ),
         }
         proxy_spec_path.write_text(json.dumps(proxy_spec, indent=2), encoding="utf-8")

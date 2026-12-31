@@ -340,15 +340,20 @@ def make_asphalt(name: str = "Asphalt", wet: bool = False) -> bpy.types.Material
     bump.inputs["Strength"].default_value = 0.32
     bump.inputs["Distance"].default_value = 0.04
 
+    hsv = nt.nodes.new("ShaderNodeHueSaturation")
+    hsv.inputs["Saturation"].default_value = 0.08
+    hsv.inputs["Value"].default_value = 0.14
+
     nt.links.new(tex_coord.outputs["Object"], grain.inputs["Vector"])
     nt.links.new(tex_coord.outputs["Object"], puddle.inputs["Vector"])
     nt.links.new(grain.outputs["Fac"], col_ramp.inputs["Fac"])
+    nt.links.new(col_ramp.outputs["Color"], hsv.inputs["Color"])
     nt.links.new(puddle.outputs["Fac"], r_ramp.inputs["Fac"])
     nt.links.new(r_ramp.outputs["Color"], bsdf.inputs["Roughness"])
     nt.links.new(grain.outputs["Fac"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-    _wire_crevice_ao(nt, bsdf, col_ramp.outputs["Color"], ao_distance=0.9, ao_strength=0.45)
+    _wire_crevice_ao(nt, bsdf, hsv.outputs["Color"], ao_distance=0.9, ao_strength=0.45)
     bsdf.inputs["Metallic"].default_value = 0.0
     if "Specular IOR Level" in bsdf.inputs:
         bsdf.inputs["Specular IOR Level"].default_value = 0.18 if wet else 0.10

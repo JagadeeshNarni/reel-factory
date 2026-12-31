@@ -31,6 +31,11 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
     - **FAIL** if a realistic PBR scene contains a clashing pastel cartoon tree/prop.
     - **FAIL** if doors, windows, or storefronts are flat solid glowing rectangles without frames/depth.
     - **FAIL** if one entire side of a night street is a blank unlit cliff.
+11. **v4.6 Asset Adapter, Real-World Fidelity & Wet Asphalt Rules:**
+    - **FAIL** if any character has T-pose arm span (`width > 0.55 * height`), missing/black head geometry, or off-era clothing for the scene.
+    - **FAIL** if a `real`-mode hero landmark uses generic procedural boxes when `--allow-proxy-landmarks` was NOT passed (`RealAssetRequiredError`).
+    - **FAIL** if `qa_map_vs_layout.png` or `qa_ref_vs_3d.png` shows structural/layout mismatch against real internet references.
+    - **FAIL** if wet night asphalt renders tan/brown/beige instead of dark charcoal with selective glossy reflections.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.

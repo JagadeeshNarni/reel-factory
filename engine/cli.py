@@ -90,6 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mesh.add_argument("--backend", default=None)
     p_mesh.add_argument("--series-id", default=None)
     p_mesh.add_argument("--strict", action="store_true")
+    p_mesh.add_argument("--allow-proxy-landmarks", action="store_true", help="Explicitly allow procedural proxy landmarks when no real .glb or Image-to-3D worker exists")
 
     p_aqa = sub.add_parser("asset-qa", help="Render 4-angle Blender turntable side-by-side with real reference photo")
     p_aqa.add_argument("--id", required=True)
@@ -318,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
             backend_override=args.backend,
             series_id=args.series_id,
             strict=args.strict,
+            allow_proxy_landmarks=args.allow_proxy_landmarks,
         )
         print(f"[mesh] Processed {len(res)} hero prop(s) for {args.id}")
 

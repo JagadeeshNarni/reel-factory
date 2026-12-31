@@ -29,6 +29,56 @@ def _fit_cover(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
     return resized.crop((left, top, left + target_w, top + target_h))
 
 
+def generate_map_vs_layout_qa(episode_id: str) -> Path | None:
+    """Create side-by-side qa_map_vs_layout.png comparing real satellite ground_ortho.png
+    against the fetched OSM footprints (buildings, roads, water) aligned 1:1 in meters."""
+    ep_dir = ensure_episode_workspace(episode_id)
+    maps_dir = ep_dir / "maps"
+    ortho_path = maps_dir / "ground_ortho.png"
+    osm_path = maps_dir / "osm_layout.json"
+    if not ortho_path.is_file() or not osm_path.is_file():
+        return None
+
+    data = json.loads(osm_path.read_text(encoding="utf-8"))
+    radius = float(data.get("radius_m", 160.0))
+    panel = 640
+
+    sat = _fit_cover(Image.open(ortho_path), panel, panel)
+    overlay = Image.new("RGB", (panel, panel), (22, 26, 34))
+    draw = ImageDraw.Draw(overlay)
+
+    def _to_px(x_m: float, y_m: float) -> tuple[float, float]:
+        px = panel * 0.5 + (x_m / max(1.0, radius)) * (panel * 0.46)
+        py = panel * 0.5 - (y_m / max(1.0, radius)) * (panel * 0.46)
+        return (px, py)
+
+    for w in data.get("water") or []:
+        pts = [_to_px(p[0], p[1]) for p in (w.get("polygon") or w.get("points") or []) if len(p) >= 2]
+        if len(pts) >= 3:
+            draw.polygon(pts, fill=(44, 118, 152))
+    for r in data.get("roads") or []:
+        pts = [_to_px(p[0], p[1]) for p in (r.get("points") or []) if len(p) >= 2]
+        if len(pts) >= 2:
+            draw.line(pts, fill=(96, 102, 112), width=4)
+    for b in data.get("buildings") or []:
+        pts = [_to_px(p[0], p[1]) for p in (b.get("polygon") or b.get("points") or []) if len(p) >= 2]
+        if len(pts) >= 3:
+            draw.polygon(pts, fill=(196, 154, 108), outline=(235, 220, 198))
+
+    canvas = Image.new("RGB", (panel * 2 + 24, panel + 64), (16, 18, 24))
+    canvas.paste(sat, (8, 48))
+    canvas.paste(overlay, (panel + 16, 48))
+    cd = ImageDraw.Draw(canvas)
+    f = _load_font(20)
+    cd.text((14, 14), f"REAL SATELLITE ORTHO ({data.get('place_name', episode_id)})", fill=(240, 242, 248), font=f)
+    cd.text((panel + 22, 14), f"OSM LAYOUT FOOTPRINTS (radius={radius:.0f}m, bld={len(data.get('buildings') or [])})", fill=(240, 242, 248), font=f)
+
+    out_path = ep_dir / "qa_map_vs_layout.png"
+    canvas.save(out_path)
+    print(f"[asset_qa] Saved map vs layout QA -> {out_path}")
+    return out_path
+
+
 def run_asset_qa(
     episode_id: str,
     prop_name: str | None = None,

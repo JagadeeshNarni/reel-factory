@@ -25,6 +25,7 @@ if str(TRACK_B_ROOT) not in sys.path:
 
 from blender_lib import (
     anim_loader,
+    asset_adapter,
     camera_rails,
     cast_builders,
     cutaway,
@@ -157,6 +158,17 @@ def _import_common_or_video_glb(
         if arm is not None:
             anim_loader.apply_animation_to_armature(arm, pose, repo_root=REPO_ROOT, episode_dir=episode_dir)
 
+    if root is not None:
+        asset_adapter.adapt_imported_asset(
+            imported,
+            root,
+            category=category,
+            pose=pose,
+            repo_root=REPO_ROOT,
+            episode_dir=episode_dir,
+            is_character=(category == "characters"),
+        )
+
     return root
 
 
@@ -225,14 +237,19 @@ def _populate_scene_cast(
 
             char_name = f"Char_{role}_{h_idx:02d}"
             target_h = float(declared_h) if declared_h is not None else scale_rules.SIZE_CLASSES_M.get(size_class, 1.70)
-            preferred_chars = ["male_ranger", "female_ranger", "mage", "rogue", "barbarian", "warrior_knight"]
-            char_query = role if any(k in role.lower() for k in ("peasant", "ranger", "rogue", "mage", "knight", "barbarian")) else preferred_chars[h_idx % len(preferred_chars)]
-            imported_char = _import_common_or_video_glb(
-                "characters", char_query, episode_dir, target_h, (hx, hy, ground_z), rot_deg, pose=action
-            )
+            # v4.6 Strict Era/Genre Fit Gate: never drop medieval/fantasy tunic models into a modern/cyberpunk night street!
+            if is_urban:
+                print(f"[scene_runner] Era gate: skipped medieval common-assets/characters/ for urban beat -> connected modern builder ({char_name})")
+                imported_char = None
+            else:
+                preferred_chars = ["male_ranger", "female_ranger", "mage", "rogue", "barbarian", "warrior_knight"]
+                char_query = role if any(k in role.lower() for k in ("ranger", "rogue", "mage", "knight", "barbarian")) else preferred_chars[h_idx % len(preferred_chars)]
+                imported_char = _import_common_or_video_glb(
+                    "characters", char_query, episode_dir, target_h, (hx, hy, ground_z), rot_deg, pose=action
+                )
             if imported_char is not None:
                 imported_char.name = char_name
-                print(f"[scene_runner] Loaded real character GLB for {char_name}: query={char_query}")
+                print(f"[scene_runner] Loaded & adapted character GLB: {char_name}")
             else:
                 cast_builders.build_human_figure(
                     name=char_name,
@@ -351,7 +368,26 @@ def _build_default_beat_scene(
         art_direction=art_dir,
         beat_override=beat_override,
     )
-    if not is_indoor and float(r3d.get("sun_elevation_deg", 32.0)) > 16.0:
+    env_type_l = env_type.lower()
+    is_urban = any(k in env_type_l for k in ("street", "alley", "urban", "cyber", "neon"))
+    if is_urban:
+        # Subtle cool moonlight rim ONLY — never blast 60kW warm floodlight onto dark wet charcoal asphalt!
+        moon_art = {
+            "render_3d": {
+                "sun_color_hex": "#7EA2D4",
+                "sun_intensity": 0.45,
+                "ambient_fill_hex": "#30425C",
+                "ambient_fill_strength": 0.28,
+                "rim_light_color_hex": "#6FA8DC",
+                "rim_light_intensity": 1.2,
+            }
+        }
+        lighting.setup_studio_lighting(
+            art_direction=moon_art,
+            exterior_scale=False,
+            subject_target=(0.0, 2.0, 2.5),
+        )
+    elif not is_indoor and float(r3d.get("sun_elevation_deg", 32.0)) > 16.0:
         lighting.setup_studio_lighting(
             art_direction=art_dir,
             beat_override=beat_override,
@@ -366,9 +402,6 @@ def _build_default_beat_scene(
             exterior_scale=not is_indoor,
             subject_target=(0.0, 0.0, 1.5 if is_indoor else 8.0),
         )
-
-    env_type_l = env_type.lower()
-    is_urban = any(k in env_type_l for k in ("street", "alley", "urban", "cyber", "neon"))
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:
         if is_indoor:
