@@ -18,7 +18,7 @@ REPO_ROOT = TRACK_B_ROOT.parent.parent
 if str(TRACK_B_ROOT) not in sys.path:
     sys.path.insert(0, str(TRACK_B_ROOT))
 
-from blender_lib import environment, lighting, materials, safe_bpy
+from blender_lib import environment, lighting, materials, safe_bpy, structures
 
 
 def _parse_args() -> argparse.Namespace:
@@ -30,66 +30,14 @@ def _parse_args() -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def _build_textured_architectural_proxy(prop_name: str, palette: list[str]) -> list[bpy.types.Object]:
-    """Build a multi-part PBR-textured architectural proxy matching the reference palette (never a bare cube/cone)."""
-    stone = materials.make_weathered_stone(
-        "ProxyStone",
-        palette[0] if len(palette) > 0 else "#8B6F52",
-        palette[1] if len(palette) > 1 else "#4A3A2C",
+def _build_textured_proxy(prop_name: str, palette: list[str]) -> list[bpy.types.Object]:
+    """Build a multi-part PBR-textured parametric landmark proxy matching the reference palette."""
+    return structures.build_parametric_landmark(
+        location=(0.0, 0.0, 0.0),
+        target_height_m=4.2,
+        palette=palette or None,
+        prefix=prop_name,
     )
-    stucco = materials.make_dravidian_stucco("ProxyStucco", palette=palette or None)
-    gold = materials.make_gold_leaf("ProxyGold")
-
-    bm_base = bmesh.new()
-    bm_tiers = bmesh.new()
-    bm_crown = bmesh.new()
-
-    # Stepped carved plinth with arched gateway piers
-    for sx in (-0.82, 0.82):
-        bmesh.ops.create_cube(
-            bm_base, size=1.0,
-            matrix=Matrix.Translation((sx, 0.0, -1.12)) @ Matrix.Diagonal((0.78, 1.35, 1.05, 1.0))
-        )
-    bmesh.ops.create_cube(
-        bm_base, size=1.0,
-        matrix=Matrix.Translation((0.0, 0.0, -0.45)) @ Matrix.Diagonal((2.55, 1.48, 0.34, 1.0))
-    )
-
-    # 8 tapered sculpted tiers with cornice moldings & niches
-    for t in range(8):
-        frac = t / 8.0
-        w = 2.30 * (1.0 - frac * 0.62)
-        d = 1.32 * (1.0 - frac * 0.62)
-        z = -0.10 + t * 0.32
-        bmesh.ops.create_cube(
-            bm_tiers, size=1.0,
-            matrix=Matrix.Translation((0.0, 0.0, z)) @ Matrix.Diagonal((w, d, 0.24, 1.0))
-        )
-        # Decorative sculpted shrine pavilions along tier edge
-        for n in (-0.36, 0.0, 0.36):
-            bmesh.ops.create_cube(
-                bm_tiers, size=1.0,
-                matrix=Matrix.Translation((n * w, -d * 0.48, z + 0.04)) @ Matrix.Diagonal((w * 0.16, 0.14, 0.22, 1.0))
-            )
-
-    # Barrel-vaulted sala crown + 5 golden kalasams
-    top_z = -0.10 + 8 * 0.32
-    bmesh.ops.create_cube(
-        bm_tiers, size=1.0,
-        matrix=Matrix.Translation((0.0, 0.0, top_z + 0.08)) @ Matrix.Diagonal((0.92, 0.56, 0.38, 1.0))
-    )
-    for k in range(-2, 3):
-        bmesh.ops.create_cone(
-            bm_crown, cap_ends=True, cap_tris=False, segments=16,
-            radius1=0.055, radius2=0.012, depth=0.30,
-            matrix=Matrix.Translation((k * 0.17, 0.0, top_z + 0.40))
-        )
-
-    return [
-        safe_bpy.link_bmesh_object(f"{prop_name}_Base", bm_base, material=stone, smooth=False),
-        safe_bpy.link_bmesh_object(f"{prop_name}_Tiers", bm_tiers, material=stucco, smooth=False),
-        safe_bpy.link_bmesh_object(f"{prop_name}_Crown", bm_crown, material=gold, smooth=True),
-    ]
 
 
 def main() -> None:
@@ -111,15 +59,15 @@ def main() -> None:
 
     scene = safe_bpy.clear_scene()
     safe_bpy.configure_vertical_eevee(scene, width=768, height=768, fps=30, samples=16)
-    environment.setup_environment(scene, style="mythology_3d", ground_z=-1.65)
-    lighting.setup_studio_lighting("mythology_3d")
+    environment.setup_environment(scene, style="explainer_3d", ground_z=0.0, repo_root=REPO_ROOT)
+    lighting.setup_studio_lighting("explainer_3d")
 
     imported = safe_bpy.load_hero_prop(args.prop, ep_dir, REPO_ROOT)
     if not imported:
-        _build_textured_architectural_proxy(args.prop, palette)
+        _build_textured_proxy(args.prop, palette)
 
     target = bpy.data.objects.new("TurntableTarget", None)
-    target.location = (0.0, 0.0, 0.45)
+    target.location = (0.0, 0.0, 2.1)
     scene.collection.objects.link(target)
 
     cam_data = bpy.data.cameras.new("TurntableCam_Data")

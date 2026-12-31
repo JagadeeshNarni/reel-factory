@@ -1,4 +1,4 @@
-"""v4.0 Metric (1 BU = 1m) OpenStreetMap City Extruder + Top-Down Satellite Ortho Draping."""
+"""100% Topic-Agnostic Metric (1 BU = 1m) OpenStreetMap + Satellite Ortho Layout Extruder."""
 
 from __future__ import annotations
 
@@ -13,10 +13,7 @@ from mathutils import Matrix
 from blender_lib import materials, safe_bpy
 
 
-def _drape_ortho_ground(
-    maps_dir: Path,
-    ground_z: float = 0.0,
-) -> bpy.types.Object | None:
+def _drape_ortho_ground(maps_dir: Path, ground_z: float = 0.0) -> bpy.types.Object | None:
     """Drape workspace/<id>/maps/ground_ortho.png onto a 1:1 metric UV-mapped terrain plane."""
     ortho_png = maps_dir / "ground_ortho.png"
     meta_json = maps_dir / "ground_ortho_meta.json"
@@ -41,14 +38,12 @@ def _drape_ortho_ground(
     bsdf.inputs["Roughness"].default_value = 0.88
     bsdf.inputs["Metallic"].default_value = 0.0
 
-    # Create UV-mapped plane matching exact metric ortho bounds
     mesh = bpy.data.meshes.new("OrthoTerrain_Mesh")
     hw, hh = width_m * 0.5, height_m * 0.5
     verts = [(-hw, -hh, ground_z), (hw, -hh, ground_z), (hw, hh, ground_z), (-hw, hh, ground_z)]
     mesh.from_pydata(verts, [], [(0, 1, 2, 3)])
     uv_layer = mesh.uv_layers.new(name="UVMap")
-    uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-    for i, uv in enumerate(uvs):
+    for i, uv in enumerate([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]):
         uv_layer.data[i].uv = uv
 
     obj = bpy.data.objects.new("OSM_OrthoTerrain", mesh)
@@ -58,14 +53,15 @@ def _drape_ortho_ground(
     return obj
 
 
-def build_osm_city_surroundings(
+def build_osm_layout(
     osm_layout_path: Path,
+    building_palette: list[str] | None = None,
     scale_m_to_bu: float = 1.0,
-    hero_clearing_radius_bu: float = 28.0,
+    hero_clearing_radius_bu: float = 26.0,
     ground_z: float = 0.0,
 ) -> list[bpy.types.Object]:
-    """Drape real satellite ortho imagery + extrude metric 1:1 OSM roads, color-varied South Indian
-    town buildings (4.5m-7.5m), water tank, and street trees around the 42m hero landmark.
+    """Drape satellite ground_ortho.png + extrude metric 1:1 OSM roads, color-varied buildings
+    (4.5m-7.5m default), water polygons, and street trees for ANY real-world coordinates.
     """
     if not osm_layout_path.is_file():
         return []
@@ -77,13 +73,13 @@ def build_osm_city_surroundings(
     if ortho is not None:
         objs.append(ortho)
 
-    wall_mats, roof_mats = materials.make_town_building_materials()
-    road_mat = materials.make_weathered_stone("OSM_RoadStone", "#4B4845", "#2B2927", bump_strength=0.18, scale=8.0)
-    water_mat = materials.make_reflective_water("OSM_WaterTank", "#0B5D60")
-    foliage_mat = materials.make_weathered_stone("OSM_TreeCanopy", "#2D6A4F", "#1B4332", bump_strength=0.35, scale=4.0)
-    trunk_mat = materials.make_weathered_stone("OSM_TreeTrunk", "#5C4033", "#3B271E", bump_strength=0.30, scale=6.0)
+    wall_mats, roof_mats = materials.make_varied_building_materials(palette=building_palette)
+    road_mat = materials.make_asphalt("OSM_RoadSurface")
+    water_mat = materials.make_reflective_water("OSM_WaterSurface", "#155E63")
+    foliage_mat = materials.make_soil_grass("OSM_TreeCanopy", "#2D6A4F", "#1B4332")
+    trunk_mat = materials.make_aged_wood("OSM_TreeTrunk")
 
-    # 1. Metric OSM roads + street trees (7m-10m)
+    # 1. Metric OSM roads + street trees
     bm_roads = bmesh.new()
     bm_trunks = bmesh.new()
     bm_leaves = bmesh.new()
@@ -135,7 +131,7 @@ def build_osm_city_surroundings(
         else:
             bm.free()
 
-    # 2. Color-varied surrounding town buildings (4.5m-7.8m heights, 6 wall + 4 roof palettes)
+    # 2. Color-varied surrounding buildings (4.5m-7.8m default height variance)
     bm_walls_list = [bmesh.new() for _ in wall_mats]
     bm_roofs_list = [bmesh.new() for _ in roof_mats]
 
@@ -155,7 +151,7 @@ def build_osm_city_surroundings(
         bw = max(5.0, min(28.0, max(xs) - min(xs)))
         bd = max(5.0, min(28.0, max(ys) - min(ys)))
         levels = int(bldg.get("levels", 2))
-        bh = max(4.5, min(8.2, 4.4 + (levels - 1) * 1.4 + (bldg["id"] % 4) * 0.45))
+        bh = max(4.5, min(8.5, 4.5 + (levels - 1) * 1.4 + (bldg["id"] % 4) * 0.45))
 
         w_bm = bm_walls_list[(bldg["id"] + idx) % len(bm_walls_list)]
         r_bm = bm_roofs_list[(bldg["id"] * 3 + idx) % len(bm_roofs_list)]
@@ -171,16 +167,16 @@ def build_osm_city_surroundings(
 
     for i, (bm_w, mat_w) in enumerate(zip(bm_walls_list, wall_mats)):
         if len(bm_w.verts) > 0:
-            objs.append(safe_bpy.link_bmesh_object(f"OSM_TownWalls_{i}", bm_w, material=mat_w, smooth=False))
+            objs.append(safe_bpy.link_bmesh_object(f"OSM_Buildings_{i}", bm_w, material=mat_w, smooth=False))
         else:
             bm_w.free()
     for i, (bm_r, mat_r) in enumerate(zip(bm_roofs_list, roof_mats)):
         if len(bm_r.verts) > 0:
-            objs.append(safe_bpy.link_bmesh_object(f"OSM_TownRoofs_{i}", bm_r, material=mat_r, smooth=False))
+            objs.append(safe_bpy.link_bmesh_object(f"OSM_Roofs_{i}", bm_r, material=mat_r, smooth=False))
         else:
             bm_r.free()
 
-    # 3. Water bodies
+    # 3. Water polygons
     bm_water = bmesh.new()
     for wb in data.get("water_bodies", [])[:15]:
         pts = wb.get("points") or []

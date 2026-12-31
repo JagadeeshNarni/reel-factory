@@ -25,18 +25,18 @@ if str(TRACK_B_ROOT) not in sys.path:
 
 from blender_lib import (
     anim_loader,
-    architecture,
     camera_rails,
     cast_builders,
     cutaway,
     environment,
     lighting,
     materials,
-    osm_city,
+    osm_layout,
     primitives,
     props,
     safe_bpy,
     scale_rules,
+    structures,
     vfx,
 )
 
@@ -158,41 +158,51 @@ def _populate_scene_cast(
     episode_dir: Path,
     frame_start: int,
     frame_end: int,
-) -> None:
-    """Populate metric 1:1 OSM city + ortho terrain, costumed 1.7m humans, animals, common-assets trees,
-    ritual props/lamps, and realistic orange/gold Yajnam fire VFX.
+) -> dict[str, float]:
+    """100% Topic-Agnostic Scene Assembler driven purely by beat.scene_cast in episode_manifest.json.
+    Returns expected_heights dict for strict metric scale validation.
     """
     sc = beat.get("scene_cast") or {}
-    env_type = str(sc.get("environment_type", "temple_city"))
+    env_type = str(sc.get("environment_type", "outdoor_plaza"))
     ground_z = 0.0
+    expected_heights: dict[str, float] = {}
 
-    # 1. Real OpenStreetMap 3D city + draped ground_ortho.png
-    osm_path = episode_dir / "maps" / "osm_layout.json"
+    is_indoor = "indoor" in env_type.lower() or "interior" in env_type.lower()
+    focal_xy = (0.0, 0.0) if is_indoor else (0.0, -14.0)
+
+    # 1. Optional real-world OSM + draped ground_ortho.png (only when requested or present for outdoor maps)
     map_spec = sc.get("map_spec") or {}
-    if map_spec.get("osm_layout_file"):
-        cand = episode_dir / map_spec["osm_layout_file"]
-        if cand.is_file():
-            osm_path = cand
-    if osm_path.is_file() and (env_type in ("temple_city", "city_aerial") or map_spec.get("mode") == "osm_3d"):
-        osm_city.build_osm_city_surroundings(osm_path, ground_z=ground_z)
+    if map_spec.get("mode") == "osm_3d":
+        osm_path = episode_dir / (map_spec.get("osm_layout_file") or "maps/osm_layout.json")
+        if osm_path.is_file():
+            osm_layout.build_osm_layout(
+                osm_path,
+                building_palette=sc.get("building_palette") or None,
+                ground_z=ground_z,
+            )
 
-    # 2. Metric costumed humans (1.70m adults / 1.02m child) seated cleanly at Z=0
+    # 2. Data-driven metric characters (reading palette, silhouette_style, headgear_type, held_item, pose)
     humans = sc.get("humans") or []
     h_idx = 0
-    is_yajnam = env_type == "palace_yajnam"
-    yajna_center = (0.0, -14.0)  # In courtyard in front of 42m temple
-
     for h in humans:
-        role = h.get("role", "villager")
+        role = h.get("role", "character")
         pose = h.get("pose", "standing")
+        action = h.get("action") or pose
         count = min(int(h.get("count", 1)), 12)
+        size_class = h.get("size_class", "human_adult")
+        declared_h = h.get("height_m")
+        silhouette = h.get("silhouette_style", "casual")
+        headgear = h.get("headgear_type", "none")
+        held = h.get("held_item")
+        pal = h.get("palette")
+
         for _ in range(count):
-            if is_yajnam:
-                ang = math.radians(-115.0 + h_idx * 55.0)
-                rad = 2.15 if "child" not in role.lower() else 1.25
-                hx = yajna_center[0] + math.sin(ang) * rad
-                hy = yajna_center[1] - math.cos(ang) * rad
-                rot_deg = math.degrees(math.atan2(yajna_center[0] - hx, yajna_center[1] - hy))
+            if is_indoor or "fire" in " ".join(sc.get("vfx") or []).lower():
+                ang = math.radians(-110.0 + h_idx * 72.0)
+                rad = 2.05
+                hx = focal_xy[0] + math.sin(ang) * rad
+                hy = focal_xy[1] - math.cos(ang) * rad
+                rot_deg = math.degrees(math.atan2(focal_xy[0] - hx, focal_xy[1] - hy))
             else:
                 ang = math.radians(-50.0 + h_idx * 22.0)
                 rad = 14.5 + (h_idx % 3) * 2.2
@@ -200,19 +210,32 @@ def _populate_scene_cast(
                 hy = -math.cos(ang) * rad
                 rot_deg = math.degrees(-ang)
 
+            char_name = f"Char_{role}_{h_idx:02d}"
             cast_builders.build_human_figure(
-                name=f"Human_{role}_{h_idx:02d}",
+                name=char_name,
                 role=role,
                 pose=pose,
                 location=(hx, hy, ground_z),
                 rotation_z_deg=rot_deg,
                 variant_seed=h_idx,
+                size_class=size_class,
+                height_m=declared_h,
+                silhouette_style=silhouette,
+                headgear_type=headgear,
+                held_item=held,
+                palette=pal,
             )
+            if declared_h is not None:
+                expected_heights[char_name] = float(declared_h)
             h_idx += 1
 
-    # 3. Metric animals (prefers common-assets/animals/ .glb, fallback metric builder)
+    # 3. Metric animals (prefers assets/ -> common-assets/animals/ .glb)
     for a_idx, animal in enumerate(sc.get("animals") or []):
-        target_h = 2.90 if "elephant" in animal.lower() else 1.55
+        target_h = (
+            scale_rules.SIZE_CLASSES_M["animal_large"]
+            if any(k in animal.lower() for k in ("elephant", "rhino", "mammoth"))
+            else scale_rules.SIZE_CLASSES_M["animal_medium"]
+        )
         loc = (-11.0 + a_idx * 8.0, -16.5, ground_z)
         imported = _import_common_or_video_glb("animals", animal, episode_dir, target_h, loc, 20.0 - a_idx * 18.0)
         if imported is None:
@@ -223,12 +246,12 @@ def _populate_scene_cast(
                 rotation_z_deg=20.0 - a_idx * 18.0,
             )
 
-    # 4. Metric foliage trees (9m-12m, prefers real .glb from common-assets/foliage/)
+    # 4. Metric foliage trees (prefers assets/ -> common-assets/foliage/ .glb)
     foliage_list = sc.get("foliage") or []
     tree_spots = [(-18.5, -14.0), (19.0, -13.5), (-22.0, 6.0), (22.0, 7.5), (-14.0, -24.0), (14.5, -24.0)]
     for t_idx, f_kind in enumerate(foliage_list[:6]):
         tx, ty = tree_spots[t_idx % len(tree_spots)]
-        target_h = 10.5 + (t_idx % 3) * 1.2
+        target_h = scale_rules.SIZE_CLASSES_M["foliage_tree"] + (t_idx % 3) * 1.2
         imported = _import_common_or_video_glb("foliage", f_kind, episode_dir, target_h, (tx, ty, ground_z), t_idx * 47.0)
         if imported is None:
             cast_builders.build_foliage_tree(
@@ -238,22 +261,39 @@ def _populate_scene_cast(
                 scale=1.0 + (t_idx % 2) * 0.14,
             )
 
-    # 5. Real animated VFX + mandatory ritual brass lamps & kalashams
-    vfx_list = sc.get("vfx") or []
-    if "sacred_fire_flames" in vfx_list or "rising_embers" in vfx_list or is_yajnam:
-        vfx.build_sacred_fire_yajnam(
-            scene, location=(yajna_center[0], yajna_center[1], ground_z), frame_start=frame_start, frame_end=frame_end
-        )
-        # Surround Yajna Kund with brass oil lamps & ritual kalashams
-        for lx, ly in ((-1.8, -1.6), (1.8, -1.6), (-1.9, 1.5), (1.9, 1.5)):
-            props.spawn_story_prop("brass_oil_lamps", (yajna_center[0] + lx, yajna_center[1] + ly, ground_z), repo_root=REPO_ROOT, episode_dir=episode_dir)
-        props.spawn_story_prop("yajna_kalasham", (yajna_center[0] + 1.25, yajna_center[1] - 0.9, ground_z), repo_root=REPO_ROOT, episode_dir=episode_dir)
-        props.spawn_story_prop("yajna_kalasham", (yajna_center[0] - 1.25, yajna_center[1] - 0.9, ground_z), repo_root=REPO_ROOT, episode_dir=episode_dir)
+    # 5. Data-driven story props (from beat.scene_cast.props)
+    for p_idx, prop_key in enumerate(sc.get("props") or []):
+        ang = math.radians(-145.0 + p_idx * 65.0)
+        pr = 1.9 if is_indoor else 3.2
+        px = focal_xy[0] + math.sin(ang) * pr
+        py = focal_xy[1] - math.cos(ang) * pr
+        props.spawn_story_prop(prop_key, (px, py, ground_z), repo_root=REPO_ROOT, episode_dir=episode_dir)
 
-    if "water_ripples" in vfx_list:
-        vfx.build_lotus_water_pool(location=(16.5, -18.0, ground_z + 0.04), size_xy=(12.0, 9.0))
-    if "divine_glow_aura" in vfx_list:
-        vfx.build_divine_glow_aura(scene, location=(yajna_center[0], yajna_center[1], 1.8))
+    # 6. Physically grounded VFX & configurable ambient particles
+    vfx_list = [v.lower() for v in (sc.get("vfx") or [])]
+    if any("fire" in v or "flame" in v for v in vfx_list):
+        vfx.create_fire(
+            scene,
+            location=(focal_xy[0], focal_xy[1], ground_z),
+            scale=1.0,
+            with_stone_hearth=True,
+            frame_start=frame_start,
+            frame_end=frame_end,
+        )
+    if any("water" in v for v in vfx_list):
+        vfx.create_water(location=(16.5, -18.0, ground_z + 0.04), size_xy=(12.0, 9.0))
+    if any("glow" in v or "aura" in v for v in vfx_list):
+        vfx.create_point_glow(scene, location=(focal_xy[0], focal_xy[1], 1.8))
+
+    for p_kind in sc.get("particles") or []:
+        vfx.create_particles(
+            kind=p_kind,
+            location=(focal_xy[0], focal_xy[1], 1.4),
+            frame_start=frame_start,
+            frame_end=frame_end,
+        )
+
+    return expected_heights
 
 
 def _build_default_beat_scene(
@@ -268,36 +308,45 @@ def _build_default_beat_scene(
     palette = manifest.get("palette", {})
     style = manifest.get("style", "explainer_3d")
     sc = beat.get("scene_cast") or {}
-    hdri_preset = sc.get("hdri_preset", "golden_hour")
+    env_type = str(sc.get("environment_type", "outdoor_plaza"))
+    mood = sc.get("lighting_mood") or sc.get("hdri_preset") or "golden_hour"
+    is_indoor = "indoor" in env_type.lower() or "interior" in env_type.lower()
 
     environment.setup_environment(
-        scene, style=style, ground_z=0.0, hdri_preset=hdri_preset, repo_root=REPO_ROOT
+        scene, style=style, ground_z=0.0, hdri_preset=mood, repo_root=REPO_ROOT
     )
-    lighting.setup_studio_lighting(style)
+    if not is_indoor and "night" not in mood:
+        lighting.setup_studio_lighting(style)
 
     imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
     if not imported:
-        if style == "mythology_3d" or "temple" in str(sc.get("environment_type", "")) or "yajnam" in str(sc.get("environment_type", "")):
-            architecture.build_dravidian_gopuram(location=(0.0, 0.0, 0.0), target_height_m=42.0)
-        elif beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") == "cutaway_reveal":
+        if is_indoor:
+            structures.build_interior_room(location=(0.0, 0.0, 0.0))
+        elif beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") in ("cutaway_reveal", "cutaway_focus"):
             cutaway.build_cutaway_assembly(palette, frame_start, frame_end)
+        elif sc.get("map_spec") or "plaza" in env_type or "city" in env_type or "landmark" in env_type:
+            hero_h = float(sc.get("hero_height_m") or 34.0)
+            structures.build_parametric_landmark(
+                location=(0.0, 0.0, 0.0),
+                target_height_m=hero_h,
+                palette=sc.get("building_palette") or None,
+            )
         else:
             primitives.build_orbital_hero(
                 palette, frame_start, frame_end, beat_index=int(beat.get("index", 1))
             )
 
-    _populate_scene_cast(scene, beat, episode_dir, frame_start, frame_end)
+    expected_heights = _populate_scene_cast(scene, beat, episode_dir, frame_start, frame_end)
 
-    env_type = str(sc.get("environment_type", "temple_city"))
-    cam_hint = beat.get("camera_hint", "low_angle_hero")
-    if env_type == "palace_yajnam":
-        cam_target = (0.0, -14.0, 1.15)
-        if cam_hint not in ("yajnam_closeup",):
-            cam_hint = "yajnam_closeup"
+    cam_hint = beat.get("camera_hint", "hero_low_angle")
+    if is_indoor:
+        cam_target = (0.0, 0.0, 1.15)
+        if cam_hint not in ("eye_level_dolly", "over_shoulder"):
+            cam_hint = "eye_level_dolly"
     elif cam_hint in ("top_down_layout", "drone_descend"):
         cam_target = (0.0, -4.0, 8.0)
     else:
-        cam_target = (0.0, 0.0, 16.0)
+        cam_target = (0.0, 0.0, 14.0)
 
     camera_rails.setup_camera_rail(
         scene,
@@ -309,8 +358,7 @@ def _build_default_beat_scene(
         angle_offset_deg=angle_offset_deg,
     )
 
-    # Run strict metric bounding-box sanity check
-    audit = scale_rules.validate_scene_scales(scene)
+    audit = scale_rules.validate_scene_scales(scene, expected_heights=expected_heights)
     audit_path = episode_dir / f"scale_audit_beat_{int(beat.get('index', 1)):02d}.json"
     audit_path.write_text(json.dumps(audit, indent=2), encoding="utf-8")
 
@@ -341,9 +389,9 @@ def main() -> None:
         "materials": materials,
         "lighting": lighting,
         "camera_rails": camera_rails,
-        "architecture": architecture,
+        "structures": structures,
         "cast_builders": cast_builders,
-        "osm_city": osm_city,
+        "osm_layout": osm_layout,
         "vfx": vfx,
         "primitives": primitives,
         "cutaway": cutaway,

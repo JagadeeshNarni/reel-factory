@@ -60,10 +60,10 @@ def _draw_safe_zone_guides(
 
 
 def audit_anti_primitive_rules(manifest) -> list[str]:
-    """Check beats against v3.0 hard anti-primitive, map, cast, and variety QA rules."""
+    """Check beats against universal v4.0 hard anti-primitive, map, cast, and variety QA rules."""
     flags: list[str] = []
-    geo_words = ("city", "village", "route", "journey", "march", "ஊர்", "ఊరు", "యాత్ర", "నగరం", "రాజ్య")
-    cast_words = ("king", "queen", "priest", "army", "soldier", "horse", "elephant", "child", "shiva", "రాజు", "రాణి", "పాప", "శివు", "సైన్యం", "గుర్రం")
+    geo_words = ("city", "town", "village", "route", "journey", "expedition", "march", "map")
+    cast_words = ("person", "people", "character", "crowd", "leader", "explorer", "army", "soldier", "animal", "horse", "child")
     prev_sig: tuple[str, str, str] | None = None
 
     for b in manifest.beats:
@@ -194,7 +194,7 @@ def run_qa_inspection(
     sync_to_active_episode(episode_id)
 
     anti_primitive_flags = audit_anti_primitive_rules(manifest)
-    # Also incorporate Blender metric scale audits (human <= 2.2m & <= 15% temple height)
+    # Also incorporate Blender metric scale audits (character <= 2.2m & <= 15% tall landmark height)
     for audit_file in sorted(ep_dir.glob("scale_audit_beat_*.json")):
         try:
             a_data = json.loads(audit_file.read_text(encoding="utf-8"))

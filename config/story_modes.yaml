@@ -12,7 +12,8 @@ modes:
       - nasa
       - isro
       - ancient
-      - temple
+      - landmark
+      - monument
       - architecture
       - biography
       - invention
@@ -22,9 +23,8 @@ modes:
       - volcano
       - ocean
       - earth
-      - mythology
-      - ramayana
-      - mahabharata
+      - folklore
+      - heritage
       - fact
       - real
       - how does

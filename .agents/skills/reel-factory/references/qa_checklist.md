@@ -8,11 +8,11 @@ Before rendering any 3D beat animation, run `python -m engine.cli asset-qa --id 
 
 ## Gate 2: Beat Contact Sheet (`workspace/<id>/qa_contact_sheet.png`) — v4.0 Hard Visual QA Gate
 Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.png`. **HARD FAIL** before final render if ANY of these occur:
-1. **Out-of-Scale Humans:** FAIL if any human exceeds `2.2m` or exceeds `15%` of a hero temple's height (adults `1.70m`, child `1.02m`, major gopuram `35–48m`).
-2. **Blown-Out White Cone Fire:** FAIL if sacred fire looks like solid white cones or opaque ovals instead of twisted organic orange/gold/crimson flames with warm bounce light (`vfx.py`).
-3. **Blank Monochrome Humans / Uniform Town Blocks:** FAIL if humans are identical blank peg-dolls or surrounding city blocks are identical single-color boxes instead of costumed figures and varied South Indian town palettes.
-4. **Top-of-Screen HUD Pills or Badges:** FAIL if ANY top pills, counters, or `PART 01 / 03` badges appear on the frame (v4.0 is clean cinema + bottom subtitles ONLY).
-5. **Missing Story Props / Top-Down Layout Map:** FAIL if story weapons/ritual vessels (`props.py`) are missing, or if city/layout beats lack draped satellite `ground_ortho.png` + OSM layout (`osm_city.py`) or `MapRouteScene.tsx`.
+1. **Out-of-Scale Characters:** FAIL if any character exceeds its declared `height_m` by >20% (or >2.2m) or exceeds `15%` of an adjacent tall landmark's height (`1 BU = 1m`).
+2. **Blown-Out White Cone Fire:** FAIL if fire looks like solid white cones or opaque ovals instead of twisted organic orange/amber/crimson flames with warm bounce light (`vfx.create_fire`).
+3. **Cloned Blank Characters / Single-Color Buildings:** FAIL if characters are identical blank monochrome figures or surrounding buildings are uniform single-color boxes instead of data-driven varied palettes (`cast_builders.py`, `materials.py`).
+4. **Top-of-Screen HUD Pills or Badges:** FAIL if ANY top pills, counters, or part badges appear on the frame (v4.0 is clean cinema + bottom subtitles ONLY).
+5. **Missing Story Props / Top-Down Layout Map:** FAIL if requested props/held items (`props.py`) are missing, or if real-world layout beats lack draped satellite `ground_ortho.png` + OSM layout (`osm_layout.py`) or `MapRouteScene.tsx`.
 6. **Subtitles & Output Contract:** Crisp bottom subtitles inside safe zone, zero em-dashes, exact target script, and `packager.py` outputs **strictly `output/<id>.mp4` + `output/<id>.txt` ONLY** (zero `.md` file).
 
 ## Remediation

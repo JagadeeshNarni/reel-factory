@@ -20,7 +20,7 @@ Use this skill whenever generating, debugging, or rebuilding dual-format (`short
 5. **References, Meshes & Cast (`refs` / `mesh` / `cast`):** Strict lookup `assets/` -> `common-assets/` -> `common-assets/env/` -> Kaggle `mesh_gen` -> metric costumed builders.
 6. **Real-vs-3D Gate (`asset-qa`):** Inspect `workspace/<id>/qa_ref_vs_3d.png`.
 7. **Audio & Alignment (`audio` / `align`):** Uses locked voice; BGM/SFX checks `assets/audio/` then `common-assets/audio/`.
-8. **Hard Scale & Anti-Primitive Beat QA (`qa`):** Inspect `qa_contact_sheet.png` — reject out-of-scale humans (`>2.2m` or `>15%` temple height), white cone fire, blank monochrome humans, uniform town blocks, or any top-of-screen HUD pills/badges.
+8. **Hard Scale & Anti-Primitive Beat QA (`qa`):** Inspect `qa_contact_sheet.png` — reject out-of-scale characters (`>20%` off declared height or `>15%` of tall landmark), white cone fire, cloned blank characters, single-color uniform buildings, or any top-of-screen HUD pills/badges.
 9. **Render (`render`) & Package (`package`):** Exports `output/<id>.mp4` + **strictly `output/<id>.txt` ONLY** (zero `.md`). For multi-part series, **HARD STOP after Part 1**.
 
 ## Reference Guides

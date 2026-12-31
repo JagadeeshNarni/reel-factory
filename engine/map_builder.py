@@ -13,52 +13,26 @@ from PIL import Image, ImageDraw
 from engine.schema import MapSpec, RouteWaypoint
 from engine.utils import ensure_episode_workspace
 
-USER_AGENT = "reel-factory/3.0 (https://github.com/JagadeeshNarni/ai-agent; educational video pipeline)"
+USER_AGENT = "reel-factory/4.0 (https://github.com/JagadeeshNarni/ai-agent; educational video pipeline)"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 OVERPASS_MIRRORS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 ]
 
-# Built-in fallback coordinates for common historic/geographic waypoints if Nominatim rate-limits
-KNOWN_PLACES: dict[str, tuple[float, float]] = {
-    "madurai": (9.9195, 78.1193),
-    "meenakshi amman temple, madurai": (9.9195, 78.1193),
-    "madurai meenakshi temple": (9.9195, 78.1193),
-    "kanchipuram": (12.8342, 79.7036),
-    "vindhya range": (23.2599, 77.4126),
-    "mount kailash": (31.0675, 81.3119),
-    "kailash": (31.0675, 81.3119),
-    "varanasi": (25.3176, 82.9739),
-    "delhi": (28.6139, 77.2090),
-    "hampi": (15.3350, 76.4600),
-    "thanjavur": (10.7870, 79.1378),
-    "rome": (41.9028, 12.4964),
-}
-
 
 def geocode_place(place_name: str) -> tuple[float, float]:
-    """Resolve place_name to (lat, lon) via Nominatim with known-places fallback."""
-    key = place_name.strip().lower()
-    if key in KNOWN_PLACES:
-        return KNOWN_PLACES[key]
-    try:
-        resp = requests.get(
-            NOMINATIM_URL,
-            params={"q": place_name, "format": "json", "limit": 1},
-            headers={"User-Agent": USER_AGENT},
-            timeout=15,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        if data:
-            return float(data[0]["lat"]), float(data[0]["lon"])
-    except Exception as exc:
-        print(f"[map_builder] Nominatim lookup warning for {place_name!r}: {exc}")
-
-    for known, coords in KNOWN_PLACES.items():
-        if known in key or key in known:
-            return coords
+    """Resolve any real-world place_name to (lat, lon) via OpenStreetMap Nominatim."""
+    resp = requests.get(
+        NOMINATIM_URL,
+        params={"q": place_name, "format": "json", "limit": 1},
+        headers={"User-Agent": USER_AGENT},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    if data:
+        return float(data[0]["lat"]), float(data[0]["lon"])
     raise ValueError(f"Could not geocode place {place_name!r}. Pass explicit --lat and --lon.")
 
 

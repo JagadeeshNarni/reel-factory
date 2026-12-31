@@ -10,12 +10,13 @@ ACTION_SYNONYMS: dict[str, tuple[str, ...]] = {
     "idle": ("general", "idle", "stand", "breath"),
     "walk": ("movement_basic", "walk", "movement", "locomotion"),
     "run": ("movement_advanced", "run", "sprint"),
-    "pray": ("general", "idle", "pray", "bow"),
-    "sitting_yajnam": ("general", "sit", "idle"),
-    "sword_swing": ("combat_melee", "melee", "slash", "sword", "attack"),
-    "marching": ("movement_basic", "walk", "march"),
+    "sit": ("general", "sit", "idle"),
+    "talk": ("general", "talk", "gesture", "idle"),
+    "gesture": ("general", "gesture", "interact"),
+    "combat": ("combat_melee", "melee", "slash", "sword", "attack"),
+    "ranged": ("combat_ranged", "bow", "shoot", "general"),
+    "march": ("movement_basic", "walk", "march"),
     "ride": ("general", "ride", "sit"),
-    "bow": ("combat_ranged", "bow", "shoot", "general"),
 }
 
 

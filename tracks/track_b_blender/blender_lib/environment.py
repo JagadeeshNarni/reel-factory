@@ -30,13 +30,42 @@ def _find_cached_hdri(preset: str, repo_root: Path | None = None) -> Path | None
     return None
 
 
+MOOD_HDRI_MAP = {
+    "golden_hour": "golden_hour",
+    "bright_day": "clear_daylight",
+    "clear_daylight": "clear_daylight",
+    "overcast_moody": "mountain_dusk",
+    "blue_hour": "mountain_dusk",
+    "mountain_dusk": "mountain_dusk",
+    "night_moonlit": "night_stars",
+    "night_neon": "night_stars",
+    "night_stars": "night_stars",
+    "indoor_warm_fire": "mountain_dusk",
+    "indoor_dramatic": "mountain_dusk",
+}
+
+MOOD_WORLD_STRENGTH = {
+    "golden_hour": 1.10,
+    "bright_day": 1.25,
+    "clear_daylight": 1.25,
+    "overcast_moody": 0.70,
+    "blue_hour": 0.45,
+    "mountain_dusk": 0.65,
+    "night_moonlit": 0.22,
+    "night_neon": 0.18,
+    "night_stars": 0.20,
+    "indoor_warm_fire": 0.15,
+    "indoor_dramatic": 0.14,
+}
+
+
 def setup_sky_and_atmosphere(
     scene: bpy.types.Scene,
     style: str = "explainer_3d",
     hdri_preset: str = "golden_hour",
     repo_root: Path | None = None,
 ) -> None:
-    """Attach a cached Poly Haven CC0 HDRI sky or Nishita physical sun-sky (never flat void)."""
+    """Attach a cached Poly Haven CC0 HDRI sky or Nishita physical sun-sky driven by lighting_mood."""
     if scene.world is None:
         scene.world = bpy.data.worlds.new("ReelFactoryWorld")
     scene.world.use_nodes = True
@@ -46,14 +75,16 @@ def setup_sky_and_atmosphere(
     out = nt.nodes.new("ShaderNodeOutputWorld")
     bg = nt.nodes.new("ShaderNodeBackground")
 
-    hdri_path = _find_cached_hdri(hdri_preset, repo_root=repo_root)
+    mapped_preset = MOOD_HDRI_MAP.get(hdri_preset, "golden_hour")
+    strength = MOOD_WORLD_STRENGTH.get(hdri_preset, 1.0)
+    hdri_path = _find_cached_hdri(mapped_preset, repo_root=repo_root)
     if hdri_path is not None:
         tex_coord = nt.nodes.new("ShaderNodeTexCoord")
         mapping = nt.nodes.new("ShaderNodeMapping")
         mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(28.0))
         env_tex = nt.nodes.new("ShaderNodeTexEnvironment")
         env_tex.image = bpy.data.images.load(str(hdri_path), check_existing=True)
-        bg.inputs["Strength"].default_value = 1.15
+        bg.inputs["Strength"].default_value = strength
         nt.links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
         nt.links.new(mapping.outputs["Vector"], env_tex.inputs["Vector"])
         nt.links.new(env_tex.outputs["Color"], bg.inputs["Color"])
@@ -63,26 +94,19 @@ def setup_sky_and_atmosphere(
     try:
         sky = nt.nodes.new("ShaderNodeTexSky")
         sky.sky_type = "NISHITA"
-        if style == "mythology_3d":
-            sky.sun_elevation = math.radians(16.0)
-            sky.sun_rotation = math.radians(38.0)
-            sky.air_density = 1.4
-            sky.dust_density = 1.6
-            bg.inputs["Strength"].default_value = 0.72
-        else:
-            sky.sun_elevation = math.radians(28.0)
-            sky.sun_rotation = math.radians(52.0)
-            sky.air_density = 1.1
-            sky.dust_density = 1.0
-            bg.inputs["Strength"].default_value = 0.65
+        sky.sun_elevation = math.radians(14.0 if "night" in hdri_preset or "indoor" in hdri_preset else 24.0)
+        sky.sun_rotation = math.radians(42.0)
+        sky.air_density = 1.2
+        sky.dust_density = 1.3
+        bg.inputs["Strength"].default_value = max(0.15, strength * 0.65)
         nt.links.new(sky.outputs["Color"], bg.inputs["Color"])
     except Exception:
         tex_coord = nt.nodes.new("ShaderNodeTexCoord")
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
         ramp = nt.nodes.new("ShaderNodeValToRGB")
-        ramp.color_ramp.elements[0].color = (0.45, 0.58, 0.78, 1.0)
-        ramp.color_ramp.elements[1].color = (0.12, 0.28, 0.55, 1.0)
-        bg.inputs["Strength"].default_value = 1.0
+        ramp.color_ramp.elements[0].color = (0.35, 0.48, 0.68, 1.0)
+        ramp.color_ramp.elements[1].color = (0.08, 0.16, 0.34, 1.0)
+        bg.inputs["Strength"].default_value = strength
         nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
         nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
         nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])

@@ -79,10 +79,25 @@ class StoryBrief(BaseModel):
         return self
 
 
+class CharacterPalette(BaseModel):
+    skin: str | None = None
+    hair: str | None = None
+    outfit_primary: str | None = None
+    outfit_secondary: str | None = None
+    accent: str | None = None
+
+
 class HumanCastItem(BaseModel):
     role: str
     pose: str = "standing"
+    action: str | None = None
     count: int = Field(default=1, ge=1, le=30)
+    size_class: Literal["human_adult", "human_child"] = "human_adult"
+    height_m: float | None = Field(default=None, ge=0.5, le=2.4)
+    silhouette_style: Literal["fitted", "layered_robe", "armored", "cloak", "casual"] = "casual"
+    headgear_type: Literal["none", "crown", "helmet", "hat", "hood", "turban"] = "none"
+    held_item: str | None = None
+    palette: CharacterPalette | None = None
 
 
 class RouteWaypoint(BaseModel):
@@ -106,13 +121,33 @@ class MapSpec(BaseModel):
     waypoints: list[RouteWaypoint] = Field(default_factory=list)
 
 
+LightingMood = Literal[
+    "golden_hour",
+    "bright_day",
+    "overcast_moody",
+    "blue_hour",
+    "night_moonlit",
+    "night_neon",
+    "indoor_warm_fire",
+    "indoor_dramatic",
+    "clear_daylight",
+    "mountain_dusk",
+    "night_stars",
+]
+
+
 class SceneCast(BaseModel):
-    environment_type: str = "temple_city"
-    hdri_preset: Literal["golden_hour", "clear_daylight", "mountain_dusk", "night_stars"] = "golden_hour"
+    environment_type: str = "outdoor_plaza"
+    hdri_preset: LightingMood = "golden_hour"
+    lighting_mood: LightingMood | None = None
     humans: list[HumanCastItem] = Field(default_factory=list)
     animals: list[str] = Field(default_factory=list)
     foliage: list[str] = Field(default_factory=list)
+    props: list[str] = Field(default_factory=list)
     vfx: list[str] = Field(default_factory=list)
+    particles: list[str] = Field(default_factory=list)
+    building_palette: list[str] = Field(default_factory=list)
+    hero_height_m: float | None = None
     map_spec: MapSpec | None = None
 
 

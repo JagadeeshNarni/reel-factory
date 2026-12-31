@@ -7,27 +7,24 @@ from typing import Iterable
 import bpy
 from mathutils import Vector
 
-# Canonical real-world target heights in meters (1 BU = 1m)
-TARGET_HEIGHTS_M: dict[str, float] = {
-    "adult_human": 1.70,
-    "child_human": 1.02,
-    "horse": 1.55,
-    "elephant": 2.90,
-    "town_house": 5.50,
-    "palm_tree": 10.50,
-    "banyan_tree": 11.50,
-    "tree": 9.50,
-    "temple_mandapam": 12.00,
-    "temple_gopuram": 42.00,
-    "sword": 0.95,
-    "bow": 1.35,
-    "spear": 2.10,
-    "shield": 0.75,
-    "yajna_kund": 0.70,
-    "oil_lamp": 0.85,
-    "kalasham": 0.42,
-    "chariot": 2.60,
+# Universal real-world metric size classes (1 Blender unit = 1 meter)
+SIZE_CLASSES_M: dict[str, float] = {
+    "human_adult": 1.70,
+    "human_child": 1.05,
+    "animal_small": 0.50,
+    "animal_medium": 1.55,
+    "animal_large": 2.90,
+    "prop_handheld": 0.85,
+    "prop_furniture": 1.05,
+    "vehicle": 2.80,
+    "foliage_shrub": 1.20,
+    "foliage_tree": 10.00,
+    "building_small": 5.80,
+    "building_mid": 13.50,
+    "landmark_tall": 38.00,
 }
+
+TARGET_HEIGHTS_M = SIZE_CLASSES_M
 
 
 def compute_world_bbox(objs: Iterable[bpy.types.Object]) -> tuple[Vector, Vector] | None:
@@ -98,17 +95,20 @@ def normalize_asset_height(
     return parent
 
 
-def validate_scene_scales(scene: bpy.types.Scene) -> dict[str, object]:
-    """Log actual heights of key scene objects and flag scale violations.
+def validate_scene_scales(
+    scene: bpy.types.Scene,
+    expected_heights: dict[str, float] | None = None,
+) -> dict[str, object]:
+    """Log actual heights of key scene objects and flag metric scale violations.
 
-    Fails QA if any human exceeds 2.2m OR exceeds 15% of a hero temple's height.
+    Fails QA if any character exceeds its declared height_m by >20% (or >2.2m default)
+    or exceeds 15% of an adjacent tall landmark's height.
     """
     bpy.context.view_layer.update()
-    human_heights: dict[str, float] = {}
-    temple_heights: dict[str, float] = {}
+    character_heights: dict[str, float] = {}
+    landmark_heights: dict[str, float] = {}
     other_heights: dict[str, float] = {}
 
-    # Group by top-level root or individual mesh
     groups: dict[str, list[bpy.types.Object]] = {}
     for obj in scene.objects:
         if obj.type != "MESH":
@@ -124,32 +124,38 @@ def validate_scene_scales(scene: bpy.types.Scene) -> dict[str, object]:
             continue
         h = round(bbox[1].z - bbox[0].z, 2)
         low = gname.lower()
-        if any(k in low for k in ("human_", "king", "queen", "priest", "villager", "soldier", "warrior", "child_", "meenakshi")):
-            human_heights[gname] = h
-        elif any(k in low for k in ("gopuram", "temple", "sanctum", "vimana")):
-            temple_heights[gname] = h
+        if low.startswith("char_") or low.startswith("human_"):
+            character_heights[gname] = h
+        elif any(k in low for k in ("landmark", "tower", "building_mid", "monument", "structure")):
+            landmark_heights[gname] = h
         else:
             other_heights[gname] = h
 
-    max_temple_h = max(temple_heights.values(), default=0.0)
+    max_landmark_h = max(landmark_heights.values(), default=0.0)
     violations: list[str] = []
+    expected = expected_heights or {}
 
-    for hname, hh in human_heights.items():
-        if hh > 2.2:
-            violations.append(f"SCALE FAIL: Human '{hname}' is {hh:.2f}m tall (max allowed 2.20m).")
-        if max_temple_h >= 15.0 and hh > max_temple_h * 0.15:
+    for cname, ch in character_heights.items():
+        declared = expected.get(cname)
+        if declared is not None and abs(ch - declared) / max(declared, 0.1) > 0.20:
             violations.append(
-                f"SCALE FAIL: Human '{hname}' ({hh:.2f}m) exceeds 15% of hero temple height ({max_temple_h:.2f}m)."
+                f"SCALE FAIL: Character '{cname}' is {ch:.2f}m vs declared {declared:.2f}m (>20% deviation)."
+            )
+        elif ch > 2.2:
+            violations.append(f"SCALE FAIL: Character '{cname}' is {ch:.2f}m tall (max allowed 2.20m).")
+        if max_landmark_h >= 18.0 and ch > max_landmark_h * 0.15:
+            violations.append(
+                f"SCALE FAIL: Character '{cname}' ({ch:.2f}m) exceeds 15% of landmark height ({max_landmark_h:.2f}m)."
             )
 
     print(
-        f"[scale_rules] Metric audit: humans={human_heights}, temples={temple_heights}, "
+        f"[scale_rules] Metric audit: characters={character_heights}, landmarks={landmark_heights}, "
         f"violations={len(violations)}"
     )
     return {
-        "human_heights": human_heights,
-        "temple_heights": temple_heights,
-        "max_temple_height_m": max_temple_h,
+        "character_heights": character_heights,
+        "landmark_heights": landmark_heights,
+        "max_landmark_height_m": max_landmark_h,
         "violations": violations,
         "passed": len(violations) == 0,
     }
