@@ -1,0 +1,80 @@
+# Story generation modes & routing heuristics
+modes:
+  auto:
+    description: "Automatically classifies topic into real or fiction based on factual vs. imaginative cues."
+    real_keywords:
+      - history
+      - science
+      - physics
+      - engineering
+      - biology
+      - space
+      - nasa
+      - isro
+      - ancient
+      - temple
+      - architecture
+      - biography
+      - invention
+      - bridge
+      - engine
+      - rocket
+      - volcano
+      - ocean
+      - earth
+      - mythology
+      - ramayana
+      - mahabharata
+      - fact
+      - real
+      - how does
+      - why did
+    fiction_keywords:
+      - fiction
+      - story
+      - tale
+      - sci-fi
+      - fantasy
+      - robot
+      - dragon
+      - time traveler
+      - alien
+      - what if
+      - detective
+      - ghost
+      - cyberpunk
+      - starship
+      - portal
+      - wizard
+      - fable
+
+  real:
+    description: "Factually or canonically grounded storytelling with explicit source/tradition notes and zero fabricated dates or quotes."
+    require_source_notes: true
+    forbid_fabricated_quotes: true
+    default_youtube_category: "Education"
+    default_altered_synthetic_content: "No"
+
+  fiction:
+    description: "Original narrative storytelling backed by a compact Story Bible with locked character appearance and a 3-act micro-arc."
+    require_story_bible: true
+    default_youtube_category: "Film & Animation"
+    default_altered_synthetic_content: "Yes"
+
+routing:
+  spatial_3d_modes:
+    - cutaway_3d
+    - orbital_3d
+    - terrain_3d
+    - architecture_3d
+    - volumetric_3d
+    - hero_3d
+  symbolic_2d_modes:
+    - puppet_2d
+    - diagram_2d
+    - infographic_2d
+    - typography_2d
+    - felt_2d
+    - chart_2d
+  threshold_3d_ratio: 0.60
+  threshold_2d_ratio: 0.75

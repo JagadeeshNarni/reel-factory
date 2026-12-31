@@ -1,0 +1,168 @@
+"""Story brief generator supporting --mode auto|real|fiction."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Literal
+
+from engine.schema import StoryBible, StoryBrief
+from engine.utils import SCRIPTS_DIR, ensure_episode_workspace, load_yaml
+
+
+def classify_story_mode(topic: str, requested_mode: str) -> Literal["real", "fiction"]:
+    if requested_mode in ("real", "fiction"):
+        return requested_mode  # type: ignore[return-value]
+
+    cfg = load_yaml("story_modes.yaml").get("modes", {}).get("auto", {})
+    lower = topic.lower()
+    real_hits = sum(1 for kw in cfg.get("real_keywords", []) if kw in lower)
+    fiction_hits = sum(1 for kw in cfg.get("fiction_keywords", []) if kw in lower)
+    if fiction_hits > real_hits:
+        return "fiction"
+    return "real"
+
+
+def _default_spatial_cues(style: str, mode: str) -> list[str]:
+    if style in ("explainer_3d", "mythology_3d"):
+        return ["cutaway_depth", "orbital_camera", "volumetric_lighting"]
+    if mode == "fiction":
+        return ["character_silhouette", "layered_parallax"]
+    return ["diagram_flow", "symbolic_cards"]
+
+
+def generate_story(
+    episode_id: str,
+    topic: str,
+    mode: str = "auto",
+    style: str = "felt_2d",
+    language: str = "en",
+    target_duration_sec: float = 15.0,
+    brief_json_path: str | None = None,
+) -> StoryBrief:
+    """Create and validate a StoryBrief, writing scripts/<id>_story.md."""
+    ep_dir = ensure_episode_workspace(episode_id)
+    SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    if brief_json_path:
+        raw = json.loads(Path(brief_json_path).read_text(encoding="utf-8"))
+        raw.setdefault("episode_id", episode_id)
+        brief = StoryBrief.model_validate(raw)
+    else:
+        resolved_mode = classify_story_mode(topic, mode)
+        clean_topic = topic.strip().rstrip(".")
+        title = clean_topic[:72]
+
+        if resolved_mode == "real":
+            brief = StoryBrief(
+                episode_id=episode_id,
+                topic=clean_topic,
+                mode="real",
+                style=style,  # type: ignore[arg-type]
+                language=language,
+                title=title,
+                hook=f"Most people overlook the hidden mechanism behind {clean_topic}.",
+                premise=(
+                    f"A concise, factually grounded breakdown of {clean_topic}, "
+                    "focusing on observable mechanics and verifiable principles without fabricated dates or quotes."
+                ),
+                target_duration_sec=target_duration_sec,
+                source_notes=[
+                    f"General scientific/historical consensus on: {clean_topic}.",
+                    "Strict real-mode rule: zero fabricated dates, statistics, or direct quotes.",
+                ],
+                story_bible=None,
+                spatial_cues=_default_spatial_cues(style, "real"),
+            )
+        else:
+            brief = StoryBrief(
+                episode_id=episode_id,
+                topic=clean_topic,
+                mode="fiction",
+                style=style,  # type: ignore[arg-type]
+                language=language,
+                title=title,
+                hook=f"Inside a silent vault, one impossible mechanism wakes up: {clean_topic}.",
+                premise=(
+                    f"An original micro-story exploring {clean_topic} through a focused 3-act visual reveal."
+                ),
+                target_duration_sec=target_duration_sec,
+                source_notes=[],
+                story_bible=StoryBible(
+                    protagonist="Arin, a lone orbital archivist",
+                    setting="A dimly lit brass-and-glass observatory floating above a dark sea",
+                    visual_motif="Glowing cyan core ring rotating inside a sectioned metallic shell",
+                    three_act_arc=[
+                        "Act 1 (Hook): The dormant chamber hums to life as a sealed core begins to glow.",
+                        "Act 2 (Turn): A cutaway reveals counter-rotating rings storing compressed starlight.",
+                        "Act 3 (Payoff): The core aligns and projects a map toward an uncharted world.",
+                    ],
+                    payoff_or_twist="The machine is not a power plant—it is a beacon answering a signal from home.",
+                    locked_character_appearance="Deep navy coat with copper trim, compact lantern visor, steady silhouette",
+                ),
+                spatial_cues=_default_spatial_cues(style, "fiction"),
+            )
+
+    story_md_path = SCRIPTS_DIR / f"{episode_id}_story.md"
+    story_md_path.write_text(_render_story_markdown(brief), encoding="utf-8")
+
+    brief_out = ep_dir / "story_brief.json"
+    brief_out.write_text(brief.model_dump_json(indent=2), encoding="utf-8")
+    return brief
+
+
+def _render_story_markdown(brief: StoryBrief) -> str:
+    lines = [
+        f"# Story Brief: {brief.title}",
+        "",
+        f"- **Episode ID:** `{brief.episode_id}`",
+        f"- **Mode:** `{brief.mode}`",
+        f"- **Style:** `{brief.style}`",
+        f"- **Language:** `{brief.language}`",
+        f"- **Target Duration:** `{brief.target_duration_sec:.1f}s`",
+        "",
+        "## Hook",
+        brief.hook,
+        "",
+        "## Premise",
+        brief.premise,
+        "",
+    ]
+    if brief.mode == "real":
+        lines.append("## Source & Tradition Notes")
+        for note in brief.source_notes:
+            lines.append(f"- {note}")
+        lines.append("")
+    elif brief.story_bible:
+        sb = brief.story_bible
+        lines.extend(
+            [
+                "## Story Bible",
+                f"- **Protagonist:** {sb.protagonist}",
+                f"- **Setting:** {sb.setting}",
+                f"- **Visual Motif:** {sb.visual_motif}",
+                f"- **Locked Character Appearance:** {sb.locked_character_appearance}",
+                "- **3-Act Micro-Arc:**",
+                *(f"  {i}. {act}" for i, act in enumerate(sb.three_act_arc, 1)),
+                f"- **Payoff / Twist:** {sb.payoff_or_twist}",
+                "",
+            ]
+        )
+
+    lines.extend(
+        [
+            "## Spatial Cues",
+            ", ".join(brief.spatial_cues) if brief.spatial_cues else "none",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def load_story_brief(episode_id: str) -> StoryBrief:
+    path = ensure_episode_workspace(episode_id) / "story_brief.json"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Missing {path}. Run `python -m engine.cli story --id {episode_id} ...` first."
+        )
+    return StoryBrief.model_validate_json(path.read_text(encoding="utf-8"))

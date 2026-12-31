@@ -1,0 +1,348 @@
+"""Pluggable TTS engine (Kokoro-ONNX CPU, Sarvam API, external_cmd) + FFmpeg -14 LUFS mixer."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shlex
+import subprocess
+from pathlib import Path
+from typing import Any, Callable
+
+import numpy as np
+import requests
+import soundfile as sf
+
+from engine.script_gen import load_beats
+from engine.story_gen import load_story_brief
+from engine.utils import (
+    ASSETS_DIR,
+    MODELS_DIR,
+    SCRIPTS_DIR,
+    ensure_episode_workspace,
+    load_yaml,
+    probe_media_duration,
+    resolve_ffmpeg,
+    run_cmd,
+)
+
+TTSProviderFn = Callable[[str, Path, str, str, dict[str, Any]], None]
+PROVIDER_REGISTRY: dict[str, TTSProviderFn] = {}
+
+
+def register_provider(name: str) -> Callable[[TTSProviderFn], TTSProviderFn]:
+    def decorator(fn: TTSProviderFn) -> TTSProviderFn:
+        PROVIDER_REGISTRY[name] = fn
+        return fn
+
+    return decorator
+
+
+def _download_file(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    with requests.get(url, stream=True, timeout=180) as resp:
+        resp.raise_for_status()
+        with tmp.open("wb") as fh:
+            for chunk in resp.iter_content(chunk_size=1024 * 256):
+                if chunk:
+                    fh.write(chunk)
+    tmp.replace(dest)
+
+
+def _ensure_kokoro_models(cfg: dict[str, Any]) -> tuple[Path, Path]:
+    cache_dir = MODELS_DIR / "kokoro"
+    model_path = cache_dir / cfg.get("model_filename", "kokoro-v1.0.onnx")
+    voices_path = cache_dir / cfg.get("voices_filename", "voices-v1.0.bin")
+    if not model_path.exists():
+        print(f"[tts] Downloading Kokoro ONNX model to {model_path} ...")
+        _download_file(cfg["model_url"], model_path)
+    if not voices_path.exists():
+        print(f"[tts] Downloading Kokoro voices to {voices_path} ...")
+        _download_file(cfg["voices_url"], voices_path)
+    return model_path, voices_path
+
+
+@register_provider("kokoro_onnx")
+def _synth_kokoro_onnx(
+    text: str,
+    out_wav: Path,
+    voice: str,
+    language: str,
+    voices_cfg: dict[str, Any],
+) -> None:
+    from kokoro_onnx import Kokoro
+
+    backend_cfg = voices_cfg["backends"]["kokoro_onnx"]
+    lang_cfg = voices_cfg["languages"].get(language, voices_cfg["languages"]["en"])
+    kokoro_lang = lang_cfg.get("kokoro_lang", "en-us")
+    speed = float(backend_cfg.get("default_speed", 1.04))
+
+    model_path, voices_path = _ensure_kokoro_models(backend_cfg)
+    # Force CPU execution provider for 4 GB VRAM safety
+    os.environ.setdefault("ONNX_PROVIDER", "CPUExecutionProvider")
+    kokoro = Kokoro(str(model_path), str(voices_path))
+    samples, sample_rate = kokoro.create(
+        text, voice=voice, speed=speed, lang=kokoro_lang
+    )
+    sf.write(str(out_wav), samples, sample_rate, subtype="PCM_16")
+
+
+@register_provider("sarvam")
+def _synth_sarvam(
+    text: str,
+    out_wav: Path,
+    voice: str,
+    language: str,
+    voices_cfg: dict[str, Any],
+) -> None:
+    backend_cfg = voices_cfg["backends"]["sarvam"]
+    api_key = os.getenv(backend_cfg.get("env_key", "SARVAM_API_KEY"), "").strip()
+    lang_cfg = voices_cfg["languages"].get(language, {})
+
+    if not api_key:
+        fallback = lang_cfg.get("fallback_backend")
+        if fallback and fallback in PROVIDER_REGISTRY:
+            fb_voice = lang_cfg.get("fallback_voice", "af_heart")
+            print(
+                f"[tts] SARVAM_API_KEY not set; falling back to {fallback} ({fb_voice})."
+            )
+            PROVIDER_REGISTRY[fallback](text, out_wav, fb_voice, "en", voices_cfg)
+            return
+        raise RuntimeError(
+            "SARVAM_API_KEY is required for Sarvam TTS backend. Set it in .env."
+        )
+
+    payload = {
+        "inputs": [text],
+        "target_language_code": lang_cfg.get("sarvam_lang", "hi-IN"),
+        "speaker": voice,
+        "model": backend_cfg.get("model", "bulbul:v2"),
+        "enable_preprocessing": True,
+    }
+    resp = requests.post(
+        backend_cfg["api_url"],
+        headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+        json=payload,
+        timeout=60,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    audio_b64 = data["audios"][0]
+    out_wav.write_bytes(base64.b64decode(audio_b64))
+
+
+@register_provider("external_cmd")
+def _synth_external_cmd(
+    text: str,
+    out_wav: Path,
+    voice: str,
+    language: str,
+    voices_cfg: dict[str, Any],
+) -> None:
+    env_name = voices_cfg["backends"]["external_cmd"].get(
+        "env_cmd", "KAGGLE_TTS_HOOK_CMD"
+    )
+    template = os.getenv(env_name, "").strip()
+    if not template:
+        raise RuntimeError(
+            f"{env_name} is not set. Configure a command template in .env to use external_cmd."
+        )
+    text_file = out_wav.with_suffix(".txt")
+    text_file.write_text(text, encoding="utf-8")
+    cmd_str = template.format(
+        text_file=str(text_file),
+        output_wav=str(out_wav),
+        voice=voice,
+        language=language,
+    )
+    subprocess.run(shlex.split(cmd_str, posix=False), check=True)
+    if not out_wav.exists():
+        raise RuntimeError(f"External TTS command did not produce {out_wav}")
+
+
+def _find_optional_bgm() -> Path | None:
+    bgm_dir = ASSETS_DIR / "bgm"
+    if not bgm_dir.exists():
+        return None
+    for ext in ("*.wav", "*.mp3", "*.m4a", "*.ogg"):
+        matches = sorted(bgm_dir.glob(ext))
+        if matches:
+            return matches[0]
+    return None
+
+
+def _find_optional_sfx(cue: str | None) -> Path | None:
+    if not cue:
+        return None
+    sfx_dir = ASSETS_DIR / "sfx"
+    if not sfx_dir.exists():
+        return None
+    for ext in (".wav", ".mp3", ".ogg"):
+        cand = sfx_dir / f"{cue}{ext}"
+        if cand.is_file():
+            return cand
+    return None
+
+
+def generate_audio(
+    episode_id: str,
+    backend_override: str | None = None,
+    voice_override: str | None = None,
+) -> dict[str, Any]:
+    """Synthesize narration beat-by-beat, sync beat timings, mix optional BGM/SFX, and normalize to -14 LUFS."""
+    brief = load_story_brief(episode_id)
+    beats = load_beats(episode_id)
+    ep_dir = ensure_episode_workspace(episode_id)
+    voices_cfg = load_yaml("voices.yaml")
+
+    lang_cfg = voices_cfg["languages"].get(
+        brief.language, voices_cfg["languages"]["en"]
+    )
+    backend = (
+        backend_override
+        or os.getenv("DEFAULT_TTS_BACKEND", "").strip()
+        or lang_cfg.get("backend")
+        or voices_cfg.get("default_backend", "kokoro_onnx")
+    )
+    voice = voice_override or lang_cfg.get("default_voice", "am_adam")
+
+    if backend not in PROVIDER_REGISTRY:
+        raise ValueError(
+            f"Unknown TTS backend {backend!r}. Available: {list(PROVIDER_REGISTRY)}"
+        )
+
+    provider = PROVIDER_REGISTRY[backend]
+    beat_wavs: list[Path] = []
+    pause_sec = 0.22
+    cursor = 0.0
+    combined_samples: list[np.ndarray] = []
+    master_sr: int | None = None
+
+    for beat in beats:
+        beat_wav = ep_dir / f"tts_beat_{beat.index:02d}.wav"
+        provider(beat.narration, beat_wav, voice, brief.language, voices_cfg)
+        data, sr = sf.read(str(beat_wav), dtype="float32")
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        if master_sr is None:
+            master_sr = sr
+        dur = len(data) / sr
+
+        beat.start_sec = round(cursor, 3)
+        beat.end_sec = round(cursor + dur + pause_sec, 3)
+        cursor = beat.end_sec
+
+        combined_samples.append(data)
+        combined_samples.append(np.zeros(int(sr * pause_sec), dtype="float32"))
+        beat_wavs.append(beat_wav)
+
+    # Save raw stitched narration
+    raw_voice_wav = ep_dir / "raw_narration.wav"
+    assert master_sr is not None
+    full_audio = np.concatenate(combined_samples)
+    sf.write(str(raw_voice_wav), full_audio, master_sr, subtype="PCM_16")
+
+    # Persist synced beat timings
+    beats_payload = json.dumps([b.model_dump() for b in beats], indent=2)
+    (SCRIPTS_DIR / f"{episode_id}_beats.json").write_text(beats_payload, encoding="utf-8")
+    (ep_dir / "beats.json").write_text(beats_payload, encoding="utf-8")
+
+    # Mix optional BGM/SFX from assets/ (gracefully skips if assets/ is empty)
+    master_wav = ep_dir / "master_audio.wav"
+    ffmpeg = resolve_ffmpeg()
+    mix_cfg = voices_cfg.get("audio_mix", {})
+    target_lufs = mix_cfg.get("target_lufs", -14.0)
+    true_peak = mix_cfg.get("true_peak_db", -1.5)
+    lra = mix_cfg.get("lra", 11.0)
+
+    assets_used: list[str] = []
+    bgm_path = _find_optional_bgm()
+    sfx_events: list[tuple[float, Path]] = []
+    for beat in beats:
+        sfx_path = _find_optional_sfx(beat.sfx_cue)
+        if sfx_path:
+            sfx_events.append((beat.start_sec, sfx_path))
+            assets_used.append(str(sfx_path.relative_to(ASSETS_DIR.parent)))
+
+    if bgm_path is None and not sfx_events:
+        # Clean voice-only -14 LUFS loudness normalization
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(raw_voice_wav),
+            "-af",
+            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            str(master_wav),
+        ]
+        run_cmd(cmd)
+    else:
+        inputs = ["-i", str(raw_voice_wav)]
+        filter_parts: list[str] = ["[0:a]aresample=48000,aformat=channel_layouts=stereo[voice]"]
+        mix_labels: list[str] = ["[voice]"]
+        idx_counter = 1
+
+        if bgm_path:
+            assets_used.append(str(bgm_path.relative_to(ASSETS_DIR.parent)))
+            inputs.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
+            bgm_db = mix_cfg.get("bgm_volume_db", -18.0)
+            thresh = mix_cfg.get("duck_threshold", 0.03)
+            ratio = mix_cfg.get("duck_ratio", 6)
+            attack = mix_cfg.get("duck_attack_ms", 25)
+            release = mix_cfg.get("duck_release_ms", 250)
+            filter_parts.append(
+                f"[{idx_counter}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_db}dB[bgm_raw];"
+                f"[voice]asplit=2[voice_main][voice_sc];"
+                f"[bgm_raw][voice_sc]sidechaincompress=threshold={thresh}:ratio={ratio}:attack={attack}:release={release}[bgm_duck]"
+            )
+            mix_labels = ["[voice_main]", "[bgm_duck]"]
+            idx_counter += 1
+
+        sfx_db = mix_cfg.get("sfx_volume_db", -8.0)
+        for start_sec, sfx_path in sfx_events:
+            inputs.extend(["-i", str(sfx_path)])
+            delay_ms = int(start_sec * 1000)
+            lbl = f"[sfx{idx_counter}]"
+            filter_parts.append(
+                f"[{idx_counter}:a]aresample=48000,aformat=channel_layouts=stereo,"
+                f"volume={sfx_db}dB,adelay={delay_ms}|{delay_ms}{lbl}"
+            )
+            mix_labels.append(lbl)
+            idx_counter += 1
+
+        n_mix = len(mix_labels)
+        filter_parts.append(
+            f"{''.join(mix_labels)}amix=inputs={n_mix}:duration=first:dropout_transition=0,"
+            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}[outa]"
+        )
+        cmd = [
+            ffmpeg,
+            "-y",
+            *inputs,
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[outa]",
+            "-ar",
+            "48000",
+            "-ac",
+            "2",
+            str(master_wav),
+        ]
+        run_cmd(cmd)
+
+    duration = probe_media_duration(master_wav)
+    meta = {
+        "tts_backend": backend,
+        "voice": voice,
+        "duration_seconds": round(duration, 3),
+        "assets_used": sorted(set(assets_used)),
+    }
+    (ep_dir / "audio_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta

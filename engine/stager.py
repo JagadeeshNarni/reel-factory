@@ -1,0 +1,181 @@
+"""Episode manifest builder, Blender runner hook, and Remotion active_episode stager."""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+from pathlib import Path
+
+from engine.router import load_routing
+from engine.schema import EpisodeManifest
+from engine.script_gen import load_beats
+from engine.story_gen import load_story_brief
+from engine.utils import (
+    ACTIVE_EPISODE_DIR,
+    BLENDER_LIB_DIR,
+    ensure_episode_workspace,
+    load_yaml,
+    probe_media_duration,
+    resolve_blender,
+    run_cmd,
+)
+
+
+def build_manifest(
+    episode_id: str,
+    debug_safe_zones: bool = False,
+) -> EpisodeManifest:
+    """Assemble and persist workspace/<id>/episode_manifest.json."""
+    brief = load_story_brief(episode_id)
+    beats = load_beats(episode_id)
+    routing = load_routing(episode_id)
+    ep_dir = ensure_episode_workspace(episode_id)
+
+    styles_cfg = load_yaml("styles.yaml")
+    video_cfg = styles_cfg["video"]
+    preset = styles_cfg["presets"][brief.style]
+
+    fps = int(video_cfg.get("fps", 30))
+    width = int(video_cfg.get("width", 1080))
+    height = int(video_cfg.get("height", 1920))
+
+    audio_meta_path = ep_dir / "audio_meta.json"
+    audio_meta = (
+        json.loads(audio_meta_path.read_text(encoding="utf-8"))
+        if audio_meta_path.exists()
+        else {}
+    )
+
+    master_wav = ep_dir / "master_audio.wav"
+    if master_wav.exists():
+        duration = round(probe_media_duration(master_wav), 3)
+    else:
+        duration = round(max((b.end_sec for b in beats), default=brief.target_duration_sec), 3)
+
+    # Ensure final beat covers full audio duration cleanly
+    if beats and beats[-1].end_sec < duration:
+        beats[-1].end_sec = duration
+
+    duration_frames = max(fps, int(math.ceil(duration * fps)))
+
+    # Preserve existing QA status if manifest already exists
+    prev_qa = "pending"
+    manifest_path = ep_dir / "episode_manifest.json"
+    if manifest_path.exists():
+        try:
+            prev_qa = json.loads(manifest_path.read_text(encoding="utf-8")).get(
+                "qa_status", "pending"
+            )
+        except Exception:
+            pass
+
+    manifest = EpisodeManifest(
+        episode_id=episode_id,
+        title=brief.title,
+        story_mode=brief.mode,
+        style=brief.style,
+        language=brief.language,
+        fps=fps,
+        width=width,
+        height=height,
+        duration_seconds=duration,
+        duration_frames=duration_frames,
+        selected_track=routing.selected_track,
+        composition_id=routing.composition_id,
+        routing_reason=routing.routing_reason,
+        tts_backend=audio_meta.get("tts_backend", "kokoro_onnx"),
+        voice=audio_meta.get("voice", "am_adam"),
+        palette=preset["palette"],
+        use_felt_filter=bool(preset.get("use_felt_filter", False)),
+        debug_safe_zones=debug_safe_zones,
+        audio_file="master_audio.wav",
+        captions_file="captions.json",
+        beats=beats,
+        assets_used=audio_meta.get("assets_used", []),
+        qa_status=prev_qa,  # type: ignore[arg-type]
+    )
+
+    manifest_path.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+    return manifest
+
+
+def run_blender_scene(
+    episode_id: str,
+    still_only: bool = False,
+    beat_index: int | None = None,
+) -> None:
+    """Invoke headless Blender 5.3 scene_runner.py for 3D beats."""
+    ep_dir = ensure_episode_workspace(episode_id)
+    blender_exe = resolve_blender()
+    runner = BLENDER_LIB_DIR / "scene_runner.py"
+    cmd = [
+        blender_exe,
+        "--background",
+        "--factory-startup",
+        "--python",
+        str(runner),
+        "--",
+        "--episode",
+        str(ep_dir),
+    ]
+    if still_only:
+        cmd.append("--still-only")
+    if beat_index is not None:
+        cmd.extend(["--beat", str(beat_index)])
+
+    print(f"[stager] Running Blender scene_runner ({'stills' if still_only else 'animation'}) ...")
+    res = run_cmd(cmd, check=False)
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"Blender scene_runner failed (exit {res.returncode}):\n"
+            f"STDOUT:\n{res.stdout[-2000:]}\nSTDERR:\n{res.stderr[-2000:]}"
+        )
+
+
+def sync_to_active_episode(episode_id: str) -> Path:
+    """Clean and sync workspace/<id> artifacts into tracks/track_a_remotion/public/active_episode/."""
+    ep_dir = ensure_episode_workspace(episode_id)
+    ACTIVE_EPISODE_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Remove previous staged files while preserving .gitkeep
+    for item in ACTIVE_EPISODE_DIR.iterdir():
+        if item.name == ".gitkeep":
+            continue
+        if item.is_dir():
+            shutil.rmtree(item)
+        else:
+            item.unlink()
+
+    for fname in ("episode_manifest.json", "master_audio.wav", "captions.json", "subtitles.srt"):
+        src = ep_dir / fname
+        if src.exists():
+            shutil.copy2(src, ACTIVE_EPISODE_DIR / fname)
+
+    # Sync rendered 3D beat MP4s / stills
+    beats_src = ep_dir / "beats"
+    if beats_src.exists() and any(beats_src.iterdir()):
+        shutil.copytree(beats_src, ACTIVE_EPISODE_DIR / "beats", dirs_exist_ok=True)
+
+    # Sync optional per-episode assets
+    ep_assets = ep_dir / "assets"
+    if ep_assets.exists() and any(ep_assets.iterdir()):
+        shutil.copytree(ep_assets, ACTIVE_EPISODE_DIR / "assets", dirs_exist_ok=True)
+
+    return ACTIVE_EPISODE_DIR
+
+
+def stage_episode(
+    episode_id: str,
+    render_3d: bool = True,
+    still_only: bool = False,
+    beat_index: int | None = None,
+    debug_safe_zones: bool = False,
+) -> EpisodeManifest:
+    """Build manifest, optionally render Blender 3D beats, and sync to Remotion active_episode/."""
+    manifest = build_manifest(episode_id, debug_safe_zones=debug_safe_zones)
+    has_3d = any(b.render_track == "track_b_3d" for b in manifest.beats)
+    if render_3d and has_3d:
+        run_blender_scene(episode_id, still_only=still_only, beat_index=beat_index)
+    sync_to_active_episode(episode_id)
+    return manifest

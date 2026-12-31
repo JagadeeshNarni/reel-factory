@@ -1,0 +1,272 @@
+"""Pydantic schemas and strict platform validators for reel-factory."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+URL_PATTERN = re.compile(r"https?://\S+")
+
+
+def twitter_weighted_length(text: str) -> int:
+    """Compute X/Twitter weighted character count (URLs=23, emojis/astral=2)."""
+    urls = URL_PATTERN.findall(text)
+    stripped = URL_PATTERN.sub("", text)
+    weight = len(urls) * 23
+    for ch in stripped:
+        code = ord(ch)
+        # Supplementary plane emojis / wide CJK / variation-paired symbols
+        if code > 0xFFFF or (0x2600 <= code <= 0x27BF):
+            weight += 2
+        else:
+            weight += 1
+    return weight
+
+
+class StoryBible(BaseModel):
+    protagonist: str
+    setting: str
+    visual_motif: str
+    three_act_arc: list[str] = Field(min_length=3, max_length=3)
+    payoff_or_twist: str
+    locked_character_appearance: str
+
+
+class StoryBrief(BaseModel):
+    episode_id: str
+    topic: str
+    mode: Literal["real", "fiction"]
+    style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    language: str = "en"
+    title: str
+    hook: str
+    premise: str
+    target_duration_sec: float = Field(default=15.0, ge=8.0, le=90.0)
+    source_notes: list[str] = Field(default_factory=list)
+    story_bible: StoryBible | None = None
+    spatial_cues: list[str] = Field(default_factory=list)
+    created_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+    @model_validator(mode="after")
+    def _validate_mode_requirements(self) -> "StoryBrief":
+        if self.mode == "real" and not self.source_notes:
+            raise ValueError("real mode requires at least one source_notes entry.")
+        if self.mode == "fiction" and self.story_bible is None:
+            raise ValueError("fiction mode requires a populated story_bible.")
+        return self
+
+
+class Beat(BaseModel):
+    index: int = Field(ge=1)
+    start_sec: float = Field(ge=0.0)
+    end_sec: float = Field(gt=0.0)
+    narration: str = Field(min_length=1)
+    visual_mode: str
+    camera_hint: str = "push_in"
+    on_screen_pill: str | None = None
+    counter_overlay: str | None = None
+    sfx_cue: str | None = None
+    scene_description: str = ""
+    prop_name: str | None = None
+    palette_override: dict[str, str] | None = None
+    puppet_pose: dict[str, Any] | None = None
+    svg_icon: str | None = None
+    render_track: Literal["track_a_2d", "track_b_3d"] | None = None
+    video_file: str | None = None
+
+    @model_validator(mode="after")
+    def _check_times(self) -> "Beat":
+        if self.end_sec <= self.start_sec:
+            raise ValueError(f"Beat {self.index}: end_sec must be > start_sec")
+        return self
+
+
+class RoutingDecision(BaseModel):
+    episode_id: str
+    requested_track: Literal["auto", "2d", "3d", "hybrid"]
+    selected_track: Literal["track_a_2d", "track_b_3d", "hybrid"]
+    spatial_3d_ratio: float = Field(ge=0.0, le=1.0)
+    symbolic_2d_ratio: float = Field(ge=0.0, le=1.0)
+    routing_reason: str
+    composition_id: Literal["TrackA-2D", "TrackB-PostOverlay"]
+
+
+class CaptionToken(BaseModel):
+    text: str
+    startMs: int = Field(ge=0)
+    endMs: int = Field(ge=0)
+    timestampMs: int | None = None
+    confidence: float | None = None
+
+
+class InstagramDetails(BaseModel):
+    hook_line: str
+    caption: str
+    hashtags: list[str]
+    cover_frame_timestamp_sec: float = Field(ge=0.0)
+    cover_text: str
+    topics: list[str] = Field(min_length=1, max_length=3)
+    location_suggestion: str | None = None
+    first_comment_cta: str | None = None
+    ai_disclosure_note: str
+
+    @field_validator("hook_line")
+    @classmethod
+    def _check_hook(cls, v: str) -> str:
+        if len(v) > 125:
+            raise ValueError(f"Instagram hook_line exceeds 125 chars ({len(v)}).")
+        return v
+
+    @field_validator("caption")
+    @classmethod
+    def _check_caption(cls, v: str) -> str:
+        if len(v) > 2200:
+            raise ValueError(f"Instagram caption exceeds 2200 chars ({len(v)}).")
+        return v
+
+    @field_validator("hashtags")
+    @classmethod
+    def _check_hashtags(cls, v: list[str]) -> list[str]:
+        if not (3 <= len(v) <= 5):
+            raise ValueError(
+                f"Instagram hashtags must have 3-5 items, got {len(v)}."
+            )
+        for tag in v:
+            if not tag.startswith("#") or " " in tag:
+                raise ValueError(f"Invalid hashtag format: {tag!r}")
+        return v
+
+
+class TwitterDetails(BaseModel):
+    post_text: str
+    hashtags: list[str]
+    reply_thread_or_cta: str | None = None
+    video_title: str
+    video_description: str
+    alt_or_caption_note: str
+    reply_setting: Literal["Everyone", "Verified", "Mentioned"] = "Everyone"
+
+    @field_validator("post_text")
+    @classmethod
+    def _check_post_text(cls, v: str) -> str:
+        weighted = twitter_weighted_length(v)
+        if weighted > 280:
+            raise ValueError(
+                f"Twitter post_text exceeds 280 weighted chars ({weighted})."
+            )
+        return v
+
+    @field_validator("hashtags")
+    @classmethod
+    def _check_hashtags(cls, v: list[str]) -> list[str]:
+        if not (1 <= len(v) <= 3):
+            raise ValueError(f"Twitter hashtags must have 1-3 items, got {len(v)}.")
+        for tag in v:
+            if not tag.startswith("#") or " " in tag:
+                raise ValueError(f"Invalid Twitter hashtag: {tag!r}")
+        return v
+
+    @field_validator("reply_thread_or_cta")
+    @classmethod
+    def _check_reply(cls, v: str | None) -> str | None:
+        if v is not None:
+            weighted = twitter_weighted_length(v)
+            if weighted > 280:
+                raise ValueError(
+                    f"Twitter reply_thread_or_cta exceeds 280 weighted chars ({weighted})."
+                )
+        return v
+
+
+class YouTubeDetails(BaseModel):
+    title: str
+    description: str
+    tags: list[str]
+    category: str
+    made_for_kids: Literal["No", "Yes"] = "No"
+    altered_synthetic_content: Literal["Yes", "No"]
+    altered_synthetic_reason: str
+    thumbnail_frame_timestamp_sec: float = Field(ge=0.0)
+    thumbnail_text: str
+    pinned_comment_cta: str
+    language_and_captions: str
+
+    @field_validator("title")
+    @classmethod
+    def _check_title(cls, v: str) -> str:
+        if len(v) > 100:
+            raise ValueError(f"YouTube title exceeds 100 chars ({len(v)}).")
+        if "<" in v or ">" in v:
+            raise ValueError("YouTube title must not contain '<' or '>'.")
+        return v
+
+    @field_validator("description")
+    @classmethod
+    def _check_description(cls, v: str) -> str:
+        byte_len = len(v.encode("utf-8"))
+        if byte_len > 5000:
+            raise ValueError(
+                f"YouTube description exceeds 5000 UTF-8 bytes ({byte_len})."
+            )
+        if "<" in v or ">" in v:
+            raise ValueError("YouTube description must not contain '<' or '>'.")
+        if "#Shorts" not in v and "#shorts" not in v:
+            raise ValueError("YouTube description must include #Shorts.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _check_tags(cls, v: list[str]) -> list[str]:
+        joined = ", ".join(v)
+        if len(joined) > 500:
+            raise ValueError(
+                f"YouTube tags exceed 500 chars including commas ({len(joined)})."
+            )
+        return v
+
+
+class SocialUploadPackage(BaseModel):
+    instagram: InstagramDetails
+    twitter: TwitterDetails
+    youtube: YouTubeDetails
+
+
+class EpisodeSpec(BaseModel):
+    story: StoryBrief
+    narration_text: str
+    beats: list[Beat] = Field(min_length=1)
+    social: SocialUploadPackage
+
+
+class EpisodeManifest(BaseModel):
+    episode_id: str
+    title: str
+    story_mode: Literal["real", "fiction"]
+    style: Literal["felt_2d", "motion_2d", "explainer_3d", "mythology_3d"]
+    language: str = "en"
+    fps: int = 30
+    width: int = 1080
+    height: int = 1920
+    duration_seconds: float
+    duration_frames: int
+    selected_track: Literal["track_a_2d", "track_b_3d", "hybrid"]
+    composition_id: Literal["TrackA-2D", "TrackB-PostOverlay"]
+    routing_reason: str
+    tts_backend: str = "kokoro_onnx"
+    voice: str = "am_adam"
+    palette: dict[str, str]
+    use_felt_filter: bool = False
+    debug_safe_zones: bool = False
+    audio_file: str = "master_audio.wav"
+    captions_file: str = "captions.json"
+    beats: list[Beat]
+    assets_used: list[str] = Field(default_factory=list)
+    qa_status: Literal["pending", "passed", "needs_fix"] = "pending"
+    created_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )

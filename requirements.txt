@@ -1,0 +1,8 @@
+kokoro-onnx
+soundfile
+whisperx
+pyyaml
+pillow
+requests
+python-dotenv
+pydantic>=2.7,<3

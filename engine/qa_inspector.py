@@ -1,0 +1,160 @@
+"""QA Inspector: renders 1 midpoint still per beat and stitches labeled contact sheet with 9:16 safe-zone guides."""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from engine.stager import build_manifest, run_blender_scene, sync_to_active_episode
+from engine.utils import REMOTION_DIR, ensure_episode_workspace, load_yaml, run_cmd
+
+
+def _npx_executable() -> str:
+    return shutil.which("npx.cmd") or shutil.which("npx") or "npx"
+
+
+def _draw_safe_zone_guides(img: Image.Image, label: str, styles_cfg: dict) -> Image.Image:
+    out = img.convert("RGBA")
+    overlay = Image.new("RGBA", out.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    w, h = out.size
+    sx = w / 1080.0
+    sy = h / 1920.0
+    zones = styles_cfg["video"]["safe_zones"]
+
+    subj = zones["subject"]
+    draw.rectangle(
+        [subj["x_min"] * sx, subj["y_min"] * sy, subj["x_max"] * sx, subj["y_max"] * sy],
+        outline=(0, 255, 160, 200),
+        width=max(2, int(3 * sx)),
+    )
+
+    cap = zones["captions"]
+    draw.rectangle(
+        [cap["x_min"] * sx, cap["y_min"] * sy, cap["x_max"] * sx, cap["y_max"] * sy],
+        outline=(255, 215, 0, 220),
+        width=max(2, int(3 * sx)),
+    )
+
+    # Top label banner
+    banner_h = max(34, int(68 * sy))
+    draw.rectangle([0, 0, w, banner_h], fill=(10, 14, 24, 215))
+    try:
+        font = ImageFont.truetype("arial.ttf", max(14, int(24 * sy)))
+    except Exception:
+        font = ImageFont.load_default()
+    draw.text((int(16 * sx), int(16 * sy)), label, fill=(248, 250, 252, 255), font=font)
+
+    return Image.alpha_composite(out, overlay).convert("RGB")
+
+
+def run_qa_inspection(
+    episode_id: str,
+    beat_index: int | None = None,
+    use_blender_stills_if_missing: bool = True,
+) -> Path:
+    """Render midpoint stills for each beat and stitch workspace/<id>/qa_contact_sheet.png."""
+    ep_dir = ensure_episode_workspace(episode_id)
+    stills_dir = ep_dir / "qa_stills"
+    stills_dir.mkdir(exist_ok=True)
+    styles_cfg = load_yaml("styles.yaml")
+
+    manifest = build_manifest(episode_id, debug_safe_zones=True)
+    has_3d = any(b.render_track == "track_b_3d" for b in manifest.beats)
+
+    if has_3d and use_blender_stills_if_missing:
+        missing_videos = [
+            b
+            for b in manifest.beats
+            if b.render_track == "track_b_3d"
+            and not (ep_dir / (b.video_file or "")).exists()
+        ]
+        if missing_videos:
+            # Render Blender midpoint stills quickly for QA before full 3D video render
+            run_blender_scene(episode_id, still_only=True, beat_index=beat_index)
+
+    sync_to_active_episode(episode_id)
+
+    npx = _npx_executable()
+    target_beats = (
+        [b for b in manifest.beats if b.index == beat_index]
+        if beat_index is not None
+        else manifest.beats
+    )
+
+    for beat in target_beats:
+        mid_sec = (beat.start_sec + beat.end_sec) / 2.0
+        mid_frame = max(0, min(manifest.duration_frames - 1, int(round(mid_sec * manifest.fps))))
+        still_path = stills_dir / f"beat_{beat.index:02d}_still.png"
+
+        cmd = [
+            npx,
+            "remotion",
+            "still",
+            manifest.composition_id,
+            str(still_path),
+            f"--frame={mid_frame}",
+            "--log=error",
+        ]
+        print(f"[qa] Rendering midpoint still for beat {beat.index} (frame {mid_frame}) ...")
+        res = run_cmd(cmd, cwd=REMOTION_DIR, check=False)
+        if res.returncode != 0:
+            raise RuntimeError(
+                f"Remotion still failed on beat {beat.index}:\n"
+                f"STDOUT:\n{res.stdout[-1500:]}\nSTDERR:\n{res.stderr[-1500:]}"
+            )
+
+    # Stitch all available beat stills into a clean contact sheet
+    tile_w, tile_h = 540, 960
+    rendered_tiles: list[Image.Image] = []
+    for beat in manifest.beats:
+        still_path = stills_dir / f"beat_{beat.index:02d}_still.png"
+        if not still_path.exists():
+            continue
+        img = Image.open(still_path).resize((tile_w, tile_h), Image.Resampling.LANCZOS)
+        mid_sec = (beat.start_sec + beat.end_sec) / 2.0
+        lbl = f"B{beat.index:02d} | {mid_sec:.1f}s | {beat.visual_mode} | {beat.render_track}"
+        rendered_tiles.append(_draw_safe_zone_guides(img, lbl, styles_cfg))
+
+    if not rendered_tiles:
+        raise RuntimeError("No QA stills were generated.")
+
+    cols = min(3, len(rendered_tiles))
+    rows = math.ceil(len(rendered_tiles) / cols)
+    pad = 16
+    sheet_w = cols * tile_w + (cols + 1) * pad
+    sheet_h = rows * tile_h + (rows + 1) * pad
+    sheet = Image.new("RGB", (sheet_w, sheet_h), (18, 22, 32))
+
+    for i, tile in enumerate(rendered_tiles):
+        r, c = divmod(i, cols)
+        x = pad + c * (tile_w + pad)
+        y = pad + r * (tile_h + pad)
+        sheet.paste(tile, (x, y))
+
+    sheet_path = ep_dir / "qa_contact_sheet.png"
+    sheet.save(sheet_path)
+
+    # Restore debug_safe_zones=False and mark QA passed in manifest
+    manifest = build_manifest(episode_id, debug_safe_zones=False)
+    manifest.qa_status = "passed"
+    (ep_dir / "episode_manifest.json").write_text(
+        manifest.model_dump_json(indent=2), encoding="utf-8"
+    )
+    sync_to_active_episode(episode_id)
+
+    qa_log = {
+        "episode_id": episode_id,
+        "contact_sheet": str(sheet_path),
+        "beats_inspected": len(rendered_tiles),
+        "safe_zone_guides": "subject(80..940,220..1460) + captions(90..930,1380..1580)",
+        "status": "passed",
+    }
+    (ep_dir / "qa_log.json").write_text(json.dumps(qa_log, indent=2), encoding="utf-8")
+    print(f"[qa] Saved contact sheet -> {sheet_path}")
+    return sheet_path

@@ -1,0 +1,35 @@
+# Ephemeral / per-video content (100% gitignored)
+output/*
+!output/.gitkeep
+scripts/*
+!scripts/.gitkeep
+assets/*
+!assets/.gitkeep
+workspace/*
+!workspace/.gitkeep
+tracks/track_a_remotion/public/active_episode/*
+!tracks/track_a_remotion/public/active_episode/.gitkeep
+
+# Media & 3D binary artifacts
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.mp3
+*.blend
+*.blend1
+*.glb
+*.fbx
+
+# Models, caches, environments, and build outputs
+models/
+.cache/
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.env
+tracks/track_a_remotion/out/
+tracks/track_a_remotion/build/
+.DS_Store
+Thumbs.db
