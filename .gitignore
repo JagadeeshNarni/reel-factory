@@ -3,10 +3,6 @@ output/*
 !output/.gitkeep
 scripts/*
 !scripts/.gitkeep
-assets/*
-!assets/.gitkeep
-ref-assets/
-ref-assets/*
 workspace/*
 !workspace/.gitkeep
 tracks/track_a_remotion/public/active_episode/*
@@ -43,5 +39,3 @@ tracks/track_a_remotion/out/
 tracks/track_a_remotion/build/
 .DS_Store
 Thumbs.db
-
-ref-assets/
