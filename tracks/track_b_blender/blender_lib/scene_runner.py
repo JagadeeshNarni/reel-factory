@@ -168,7 +168,8 @@ def _populate_scene_cast(
     expected_heights: dict[str, float] = {}
 
     is_indoor = "indoor" in env_type.lower() or "interior" in env_type.lower()
-    focal_xy = (0.0, 0.0) if is_indoor else (0.0, -14.0)
+    is_urban = any(k in env_type.lower() for k in ("street", "alley", "urban", "cyber", "neon"))
+    focal_xy = (0.0, 0.0) if is_indoor else ((0.0, 2.0) if is_urban else (0.0, -12.0))
 
     # 1. Optional real-world OSM + draped ground_ortho.png (only when requested or present for outdoor maps)
     map_spec = sc.get("map_spec") or {}
@@ -197,18 +198,22 @@ def _populate_scene_cast(
         pal = h.get("palette")
 
         for _ in range(count):
-            if is_indoor or "fire" in " ".join(sc.get("vfx") or []).lower():
+            if is_indoor:
                 ang = math.radians(-110.0 + h_idx * 72.0)
                 rad = 2.05
                 hx = focal_xy[0] + math.sin(ang) * rad
                 hy = focal_xy[1] - math.cos(ang) * rad
                 rot_deg = math.degrees(math.atan2(focal_xy[0] - hx, focal_xy[1] - hy))
+            elif is_urban:
+                # Place characters clearly inside the street corridor directly under streetlamp pools
+                hx = -1.6 + (h_idx % 2) * 3.1
+                hy = -1.8 + h_idx * 2.6
+                rot_deg = 165.0 if h_idx % 2 == 0 else -155.0
             else:
-                ang = math.radians(-50.0 + h_idx * 22.0)
-                rad = 14.5 + (h_idx % 3) * 2.2
-                hx = math.sin(ang) * rad
-                hy = -math.cos(ang) * rad
-                rot_deg = math.degrees(-ang)
+                # Place characters right in front of the plaza stairs inside the 3/4 vertical frame
+                hx = -2.4 + h_idx * 3.2
+                hy = -12.5 - (h_idx % 2) * 1.4
+                rot_deg = 18.0 - h_idx * 22.0
 
             char_name = f"Char_{role}_{h_idx:02d}"
             cast_builders.build_human_figure(
@@ -248,7 +253,7 @@ def _populate_scene_cast(
 
     # 4. Metric foliage trees (prefers assets/ -> common-assets/foliage/ .glb)
     foliage_list = sc.get("foliage") or []
-    tree_spots = [(-18.5, -14.0), (19.0, -13.5), (-22.0, 6.0), (22.0, 7.5), (-14.0, -24.0), (14.5, -24.0)]
+    tree_spots = [(-11.5, -10.5), (12.0, -10.0), (-16.5, 4.0), (17.0, 5.5), (-14.0, -21.0), (14.5, -21.0)]
     for t_idx, f_kind in enumerate(foliage_list[:6]):
         tx, ty = tree_spots[t_idx % len(tree_spots)]
         target_h = scale_rules.SIZE_CLASSES_M["foliage_tree"] + (t_idx % 3) * 1.2

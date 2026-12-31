@@ -20,6 +20,11 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
    - **FAIL** if there is a visible hard horizon cut-off gap/black band or an empty featureless floor slab (must have foreground/midground/background dressing).
    - **FAIL** if a hero shot is a flat 0° dead-center mugshot elevation with no side shadows or depth layers (must use 15°–30° 3/4 off-axis angle + raking key light).
    - **FAIL** if a night/firelit scene shows zero warm light spill on adjacent characters/ground.
+9. **v4.3 PBR Texture & Populated Staging Rejection Rules:**
+   - **FAIL** if any hero structure or ground plane renders with smooth untextured clay/plastic shading (must visibly show Object-space box-mapped Poly Haven PBR albedo/roughness/normal or high-relief masonry courses).
+   - **FAIL** if an outdoor/story scene has zero human/prop/foliage life or a bare flat ground slab cutting straight into empty sky.
+   - **FAIL** if an urban street/alley camera points directly into a blank dead-end wall with no sky or vanishing point.
+   - **FAIL** if wet asphalt renders pale brown/tan instead of dark charcoal textured road with realistic puddle roughness reflections.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.

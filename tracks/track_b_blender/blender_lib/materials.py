@@ -105,12 +105,14 @@ def make_weathered_stone(
     mat, nt, bsdf = _new_principled(name)
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
 
-    # Optional real Poly Haven CC0 PBR texture set (box-projected)
+    # Optional real Poly Haven CC0 PBR texture set (Object coords + Box Projection at metric scale)
     pbr_set = _find_cached_pbr_texture(texture_keyword) if texture_keyword else None
     if pbr_set and "albedo" in pbr_set:
+        print(f"[materials] Loaded PBR texture for {name}: {pbr_set['albedo'].name}")
         mapping = nt.nodes.new("ShaderNodeMapping")
-        mapping.inputs["Scale"].default_value = (scale * 0.12, scale * 0.12, scale * 0.12)
-        nt.links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
+        tile_s = max(0.20, min(0.55, scale * 0.045))
+        mapping.inputs["Scale"].default_value = (tile_s, tile_s, tile_s)
+        nt.links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
 
         tex_alb = nt.nodes.new("ShaderNodeTexImage")
         tex_alb.projection = "BOX"
@@ -121,7 +123,7 @@ def make_weathered_stone(
         tint = nt.nodes.new("ShaderNodeMix")
         tint.data_type = "RGBA"
         tint.blend_type = "MULTIPLY"
-        tint.inputs["Factor"].default_value = 0.55
+        tint.inputs["Factor"].default_value = 0.45
         tint.inputs["B"].default_value = hex_to_rgba(color_a_hex)
         nt.links.new(tex_alb.outputs["Color"], tint.inputs["A"])
         _wire_crevice_ao(nt, bsdf, tint.outputs["Result"], ao_distance=ao_distance, ao_strength=ao_strength)
@@ -133,7 +135,11 @@ def make_weathered_stone(
             tex_r.image = bpy.data.images.load(str(pbr_set["roughness"]), check_existing=True)
             tex_r.image.colorspace_settings.name = "Non-Color"
             nt.links.new(mapping.outputs["Vector"], tex_r.inputs["Vector"])
-            nt.links.new(tex_r.outputs["Color"], bsdf.inputs["Roughness"])
+            mr = nt.nodes.new("ShaderNodeMapRange")
+            mr.inputs["To Min"].default_value = max(0.22, roughness_base - 0.18)
+            mr.inputs["To Max"].default_value = min(0.95, roughness_base + 0.16)
+            nt.links.new(tex_r.outputs["Color"], mr.inputs["Value"])
+            nt.links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
         else:
             bsdf.inputs["Roughness"].default_value = roughness_base
 
@@ -144,7 +150,7 @@ def make_weathered_stone(
             tex_n.image = bpy.data.images.load(str(pbr_set["normal"]), check_existing=True)
             tex_n.image.colorspace_settings.name = "Non-Color"
             nrm = nt.nodes.new("ShaderNodeNormalMap")
-            nrm.inputs["Strength"].default_value = max(0.35, min(1.0, bump_strength * 2.5))
+            nrm.inputs["Strength"].default_value = max(0.85, min(1.25, bump_strength * 3.4))
             nt.links.new(mapping.outputs["Vector"], tex_n.inputs["Vector"])
             nt.links.new(tex_n.outputs["Color"], nrm.inputs["Color"])
             nt.links.new(nrm.outputs["Normal"], bsdf.inputs["Normal"])
@@ -152,50 +158,66 @@ def make_weathered_stone(
         bsdf.inputs["Metallic"].default_value = 0.03
         return mat
 
-    # High-detail multi-scale procedural fallback (macro grime + micro stone grain + AO crevices)
+    # High-relief metric masonry/stone procedural fallback (Brick mortar courses + macro grime + AO)
+    brick = nt.nodes.new("ShaderNodeTexBrick")
+    brick.offset = 0.5
+    brick.inputs["Scale"].default_value = max(0.6, scale * 0.16)
+    brick.inputs["Mortar Size"].default_value = 0.025
+    brick.inputs["Mortar Smooth"].default_value = 0.15
+    brick.inputs["Color1"].default_value = hex_to_rgba(color_a_hex)
+    brick.inputs["Color2"].default_value = hex_to_rgba(_vary_hex(color_a_hex, 3))
+    brick.inputs["Mortar"].default_value = hex_to_rgba(color_b_hex)
+
     macro_noise = nt.nodes.new("ShaderNodeTexNoise")
-    macro_noise.inputs["Scale"].default_value = max(1.0, scale * 0.28)
-    macro_noise.inputs["Detail"].default_value = 6.0
-    macro_noise.inputs["Roughness"].default_value = 0.62
+    macro_noise.inputs["Scale"].default_value = max(0.35, scale * 0.08)
+    macro_noise.inputs["Detail"].default_value = 7.0
+    macro_noise.inputs["Roughness"].default_value = 0.65
 
     micro_noise = nt.nodes.new("ShaderNodeTexNoise")
-    micro_noise.inputs["Scale"].default_value = scale * 1.4
+    micro_noise.inputs["Scale"].default_value = max(1.8, scale * 0.45)
     micro_noise.inputs["Detail"].default_value = 10.0
-    micro_noise.inputs["Roughness"].default_value = 0.68
+    micro_noise.inputs["Roughness"].default_value = 0.72
 
-    mix_n = nt.nodes.new("ShaderNodeMath")
-    mix_n.operation = "MULTIPLY_ADD"
-    mix_n.inputs[1].default_value = 0.55
-
-    ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.24
-    ramp.color_ramp.elements[0].color = hex_to_rgba(color_b_hex)
-    ramp.color_ramp.elements[1].position = 0.80
-    ramp.color_ramp.elements[1].color = hex_to_rgba(color_a_hex)
+    mix_grime = nt.nodes.new("ShaderNodeMix")
+    mix_grime.data_type = "RGBA"
+    mix_grime.blend_type = "MULTIPLY"
+    mix_grime.inputs["Factor"].default_value = 0.42
+    grime_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    grime_ramp.color_ramp.elements[0].position = 0.25
+    grime_ramp.color_ramp.elements[0].color = (0.58, 0.54, 0.50, 1.0)
+    grime_ramp.color_ramp.elements[1].position = 0.78
+    grime_ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
 
     r_ramp = nt.nodes.new("ShaderNodeValToRGB")
     r_ramp.color_ramp.elements[0].position = 0.20
-    r_lo = max(0.28, roughness_base - 0.14)
+    r_lo = max(0.30, roughness_base - 0.16)
     r_hi = min(0.95, roughness_base + 0.14)
     r_ramp.color_ramp.elements[0].color = (r_lo, r_lo, r_lo, 1.0)
     r_ramp.color_ramp.elements[1].position = 0.82
     r_ramp.color_ramp.elements[1].color = (r_hi, r_hi, r_hi, 1.0)
 
-    bump = nt.nodes.new("ShaderNodeBump")
-    bump.inputs["Strength"].default_value = bump_strength
-    bump.inputs["Distance"].default_value = 0.06
+    bump_mix = nt.nodes.new("ShaderNodeMath")
+    bump_mix.operation = "MULTIPLY_ADD"
+    bump_mix.inputs[1].default_value = 0.55
 
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = max(0.38, min(0.65, bump_strength * 1.4))
+    bump.inputs["Distance"].default_value = 0.08
+
+    nt.links.new(tex_coord.outputs["Object"], brick.inputs["Vector"])
     nt.links.new(tex_coord.outputs["Object"], macro_noise.inputs["Vector"])
     nt.links.new(tex_coord.outputs["Object"], micro_noise.inputs["Vector"])
-    nt.links.new(macro_noise.outputs["Fac"], mix_n.inputs[0])
-    nt.links.new(micro_noise.outputs["Fac"], mix_n.inputs[2])
-    nt.links.new(mix_n.outputs["Value"], ramp.inputs["Fac"])
+    nt.links.new(macro_noise.outputs["Fac"], grime_ramp.inputs["Fac"])
+    nt.links.new(brick.outputs["Color"], mix_grime.inputs["A"])
+    nt.links.new(grime_ramp.outputs["Color"], mix_grime.inputs["B"])
     nt.links.new(micro_noise.outputs["Fac"], r_ramp.inputs["Fac"])
     nt.links.new(r_ramp.outputs["Color"], bsdf.inputs["Roughness"])
-    nt.links.new(micro_noise.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(brick.outputs["Fac"], bump_mix.inputs[0])
+    nt.links.new(micro_noise.outputs["Fac"], bump_mix.inputs[2])
+    nt.links.new(bump_mix.outputs["Value"], bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
-    _wire_crevice_ao(nt, bsdf, ramp.outputs["Color"], ao_distance=ao_distance, ao_strength=ao_strength)
+    _wire_crevice_ao(nt, bsdf, mix_grime.outputs["Result"], ao_distance=ao_distance, ao_strength=ao_strength)
     bsdf.inputs["Metallic"].default_value = 0.04
     return mat
 
@@ -272,20 +294,49 @@ def make_glass(name: str = "Glass", tint_hex: str = "#CFE8F3") -> bpy.types.Mate
 
 
 def make_asphalt(name: str = "Asphalt", wet: bool = False) -> bpy.types.Material:
-    """Textured street asphalt with optional wet-rain specular sheen."""
-    mat = make_weathered_stone(
-        name, "#424448", "#232528",
-        bump_strength=0.22, scale=18.0,
-        roughness_base=0.32 if wet else 0.78,
-        ao_distance=1.0, ao_strength=0.50,
-        texture_keyword="cobble",
-    )
-    if wet:
-        bsdf = next(n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
-        if "Coat Weight" in bsdf.inputs:
-            bsdf.inputs["Coat Weight"].default_value = 0.65
-        if "Coat Roughness" in bsdf.inputs:
-            bsdf.inputs["Coat Roughness"].default_value = 0.12
+    """Dark charcoal asphalt (#14161A) with puddle roughness mask (0.05 wet puddles -> 0.68 damp)."""
+    mat, nt, bsdf = _new_principled(name)
+    tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+
+    grain = nt.nodes.new("ShaderNodeTexNoise")
+    grain.inputs["Scale"].default_value = 26.0
+    grain.inputs["Detail"].default_value = 10.0
+    grain.inputs["Roughness"].default_value = 0.78
+
+    puddle = nt.nodes.new("ShaderNodeTexNoise")
+    puddle.inputs["Scale"].default_value = 0.35
+    puddle.inputs["Detail"].default_value = 5.0
+    puddle.inputs["Roughness"].default_value = 0.55
+
+    col_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    col_ramp.color_ramp.elements[0].position = 0.28
+    col_ramp.color_ramp.elements[0].color = hex_to_rgba("#0B0D10")
+    col_ramp.color_ramp.elements[1].position = 0.78
+    col_ramp.color_ramp.elements[1].color = hex_to_rgba("#1C1F24")
+
+    r_ramp = nt.nodes.new("ShaderNodeValToRGB")
+    r_ramp.color_ramp.elements[0].position = 0.36
+    r_ramp.color_ramp.elements[0].color = (0.05, 0.05, 0.05, 1.0) if wet else (0.65, 0.65, 0.65, 1.0)
+    r_ramp.color_ramp.elements[1].position = 0.66
+    r_ramp.color_ramp.elements[1].color = (0.68, 0.68, 0.68, 1.0) if wet else (0.88, 0.88, 0.88, 1.0)
+
+    bump = nt.nodes.new("ShaderNodeBump")
+    bump.inputs["Strength"].default_value = 0.32
+    bump.inputs["Distance"].default_value = 0.04
+
+    nt.links.new(tex_coord.outputs["Object"], grain.inputs["Vector"])
+    nt.links.new(tex_coord.outputs["Object"], puddle.inputs["Vector"])
+    nt.links.new(grain.outputs["Fac"], col_ramp.inputs["Fac"])
+    nt.links.new(puddle.outputs["Fac"], r_ramp.inputs["Fac"])
+    nt.links.new(r_ramp.outputs["Color"], bsdf.inputs["Roughness"])
+    nt.links.new(grain.outputs["Fac"], bump.inputs["Height"])
+    nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    _wire_crevice_ao(nt, bsdf, col_ramp.outputs["Color"], ao_distance=0.9, ao_strength=0.45)
+    bsdf.inputs["Metallic"].default_value = 0.02
+    if wet and "Coat Weight" in bsdf.inputs:
+        bsdf.inputs["Coat Weight"].default_value = 0.25
+        bsdf.inputs["Coat Roughness"].default_value = 0.08
     return mat
 
 

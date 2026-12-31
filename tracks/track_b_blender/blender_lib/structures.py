@@ -157,80 +157,95 @@ def build_urban_street_alley(
     art_direction: dict | None = None,
     wet_road: bool = True,
 ) -> list[bpy.types.Object]:
-    """Build a multi-height urban street/alley with sidewalks, recessed lit windows,
-    balconies, pipes, glowing signs, and streetlamps casting real practical spill light."""
+    """Build a deep receding TWO-SIDED urban street canyon (>=85m) OPENING cleanly into the
+    night sky & distant horizon skyline (ZERO dead-end wall!)."""
     dom_60, sec_30, acc_10 = _make_60_30_10(None, art_direction)
-    mat_wall_a = materials.make_weathered_stone(f"{prefix}_WallA", dom_60, materials._vary_hex(dom_60, 4), bump_strength=0.24, scale=7.0, roughness_base=0.74, texture_keyword="brick")
-    mat_wall_b = materials.make_weathered_stone(f"{prefix}_WallB", sec_30, materials._vary_hex(sec_30, 3), bump_strength=0.26, scale=8.0, roughness_base=0.78, texture_keyword="stone")
+    mat_wall_a = materials.make_weathered_stone(f"{prefix}_WallA", dom_60, materials._vary_hex(dom_60, 4), bump_strength=0.30, scale=7.0, roughness_base=0.76, texture_keyword="brick")
+    mat_wall_b = materials.make_weathered_stone(f"{prefix}_WallB", sec_30, materials._vary_hex(sec_30, 3), bump_strength=0.32, scale=8.0, roughness_base=0.78, texture_keyword="stone")
     mat_road = materials.make_asphalt(f"{prefix}_WetRoad", wet=wet_road)
-    mat_metal = materials.make_brushed_metal(f"{prefix}_Metal", "#4E5661", roughness=0.34)
+    mat_metal = materials.make_brushed_metal(f"{prefix}_Metal", "#2B3038", roughness=0.38)
+    mat_unlit = materials.make_weathered_stone(f"{prefix}_UnlitWin", "#171B22", "#0D1014", bump_strength=0.05, scale=4.0, roughness_base=0.14, texture_keyword=None)
     mat_warm_win = materials.make_warm_interior_glow(f"{prefix}_WarmWin", "#F2A852", strength=4.2)
     mat_cool_sign = materials.make_warm_interior_glow(f"{prefix}_SignCool", "#42C6E8", strength=5.5)
     mat_acc_sign = materials.make_warm_interior_glow(f"{prefix}_SignAcc", acc_10, strength=5.8)
 
-    bm_a, bm_b, bm_road, bm_met, bm_ww, bm_sc, bm_sa = (bmesh.new() for _ in range(7))
+    bm_a, bm_b, bm_road, bm_met, bm_un, bm_ww, bm_sc, bm_sa = (bmesh.new() for _ in range(8))
 
-    # Wet asphalt roadway + raised curbs/sidewalks
-    _box(bm_road, (14.0, 56.0, 0.12), (0.0, 6.0, 0.06))
-    for sx in (-8.5, 8.5):
-        _box(bm_b, (4.2, 56.0, 0.30), (sx, 6.0, 0.15))
+    # Long dark charcoal wet asphalt roadway (90m) + raised sidewalks/curbs
+    _box(bm_road, (13.0, 96.0, 0.14), (0.0, 28.0, 0.07))
+    for sx in (-8.4, 8.4):
+        _box(bm_b, (4.2, 96.0, 0.32), (sx, 28.0, 0.16))
 
-    # Multi-height street facades flanking both sides of the alley
+    # Flanking multi-height facades receding deep into perspective (NO dead-end wall!)
     building_specs = [
         (-13.8, -6.0, 8.4, 11.0, 14.0, 0),
-        (-14.2, 6.0, 9.0, 12.0, 21.0, 1),
-        (-13.5, 19.0, 8.0, 13.0, 16.5, 0),
+        (-14.2, 6.0, 9.0, 12.0, 22.0, 1),
+        (-13.6, 19.5, 8.2, 13.0, 16.5, 0),
+        (-14.0, 34.0, 8.6, 14.0, 24.5, 1),
+        (-13.8, 50.0, 8.4, 14.0, 18.0, 0),
         (13.8, -5.0, 8.4, 11.0, 17.5, 1),
-        (14.0, 7.5, 9.0, 12.5, 13.5, 0),
-        (13.6, 20.5, 8.2, 12.0, 22.5, 1),
+        (14.0, 8.0, 9.0, 12.5, 13.5, 0),
+        (13.6, 21.5, 8.2, 12.5, 21.5, 1),
+        (14.2, 36.0, 8.8, 14.0, 15.5, 0),
+        (13.8, 51.5, 8.4, 14.0, 23.0, 1),
     ]
     for bx, by, bw, bd, bh, side in building_specs:
         target_bm = bm_a if side == 0 else bm_b
         _box(target_bm, (bw, bd, bh), (bx, by, bh * 0.5))
-        # Rooftop parapet & cornice
-        _box(bm_b, (bw + 0.4, bd + 0.4, 0.6), (bx, by, bh + 0.3))
+        _box(bm_b, (bw + 0.45, bd + 0.45, 0.65), (bx, by, bh + 0.32))
         face_x = bx + (bw * 0.5 if bx < 0 else -bw * 0.5)
         sign_dir = 1.0 if bx < 0 else -1.0
 
-        # Recessed lit windows & balcony ledges
+        # Ground-floor storefront awning/canopy + framed dark shopfront
+        _box(bm_met, (1.4, bd * 0.86, 0.24), (face_x + sign_dir * 0.7, by, 3.3))
+        _box(bm_ww if int(by) % 2 == 0 else bm_un, (0.20, bd * 0.55, 2.5), (face_x + sign_dir * 0.08, by, 1.5))
+
+        # Framed recessed windows with dark mullions & varied lit vs unlit panes
         rows = int(bh // 3.4)
         for r in range(1, rows):
-            wz = r * 3.2 + 0.4
-            for wy in (by - 3.2, by, by + 3.2):
-                win_bm = bm_ww if (r + int(wy)) % 3 != 0 else bm_sc
-                _box(win_bm, (0.18, 1.3, 1.5), (face_x + sign_dir * 0.08, wy, wz))
-                _box(bm_met, (0.45, 1.65, 0.16), (face_x + sign_dir * 0.22, wy, wz - 0.8))
+            wz = r * 3.3 + 0.8
+            for wy in (by - 3.3, by, by + 3.3):
+                sel = (r * 3 + int(abs(wy))) % 5
+                win_bm = bm_un if sel in (0, 2) else (bm_ww if sel in (1, 4) else bm_sc)
+                _box(bm_met, (0.26, 1.55, 1.75), (face_x + sign_dir * 0.06, wy, wz))
+                _box(win_bm, (0.18, 1.25, 1.45), (face_x + sign_dir * 0.12, wy, wz))
+                _box(bm_met, (0.26, 0.10, 1.55), (face_x + sign_dir * 0.14, wy, wz))
+                _box(bm_met, (0.50, 1.80, 0.16), (face_x + sign_dir * 0.24, wy, wz - 0.86))
 
-        # Projecting glowing signboard on lower facade
-        if abs(by) < 12.0:
+        # Dark metal-framed vertical glowing signboard projecting into street canyon
+        if by < 30.0:
             sb_bm = bm_sa if bx < 0 else bm_sc
-            _box(sb_bm, (0.28, 1.6, 4.2), (face_x + sign_dir * 1.1, by - 1.5, 5.8))
-            _box(bm_met, (1.2, 0.25, 0.25), (face_x + sign_dir * 0.55, by - 1.5, 7.6))
-            _box(bm_met, (1.2, 0.25, 0.25), (face_x + sign_dir * 0.55, by - 1.5, 4.0))
+            _box(bm_met, (0.36, 1.85, 4.4), (face_x + sign_dir * 1.15, by - 1.4, 6.2))
+            _box(sb_bm, (0.42, 1.45, 3.9), (face_x + sign_dir * 1.15, by - 1.4, 6.2))
+            _box(bm_met, (1.2, 0.22, 0.22), (face_x + sign_dir * 0.55, by - 1.4, 8.0))
+            _box(bm_met, (1.2, 0.22, 0.22), (face_x + sign_dir * 0.55, by - 1.4, 4.4))
 
-    # Distant focal tower closing the alley horizon (no empty cut-off)
-    _box(bm_a, (18.0, 12.0, 28.0), (0.0, 32.0, 14.0))
-    _box(bm_sc, (1.8, 0.4, 8.5), (-3.0, 25.8, 18.0))
-    _box(bm_sa, (1.8, 0.4, 6.5), (3.4, 25.8, 14.5))
+    # Overhead street utility cables across the canyon for authentic depth silhouette
+    for cy in (2.0, 14.0, 28.0):
+        _box(bm_met, (19.0, 0.08, 0.08), (0.0, cy, 9.2))
+        _box(bm_met, (19.0, 0.07, 0.07), (0.0, cy + 1.8, 10.4))
 
-    # Streetlamps along the curbs with real warm Point lights spilling onto wet road & characters
-    lamp_positions = [(-6.6, -2.5), (6.6, 3.0), (-6.6, 11.5), (6.6, 17.5)]
+    # Streetlamps along the curbs with downward SPOT lights pooling clearly onto wet asphalt & characters
+    lamp_positions = [(-6.4, -2.0), (6.4, 2.5), (-6.4, 13.0), (6.4, 18.0), (-6.4, 30.0)]
     root = bpy.data.objects.new(prefix, None)
     root.location = location
     bpy.context.scene.collection.objects.link(root)
 
     for idx, (lx, ly) in enumerate(lamp_positions):
         arm_dir = 1.0 if lx < 0 else -1.0
-        _box(bm_met, (0.22, 0.22, 5.4), (lx, ly, 2.7))
-        _box(bm_met, (1.6, 0.20, 0.18), (lx + arm_dir * 0.7, ly, 5.3))
-        _box(bm_ww, (0.55, 0.35, 0.22), (lx + arm_dir * 1.3, ly, 5.12))
+        _box(bm_met, (0.24, 0.24, 5.6), (lx, ly, 2.8))
+        _box(bm_met, (1.8, 0.22, 0.18), (lx + arm_dir * 0.85, ly, 5.5))
+        _box(bm_ww, (0.58, 0.36, 0.20), (lx + arm_dir * 1.55, ly, 5.32))
 
-        ld = bpy.data.lights.new(f"{prefix}_LampLight_{idx}", type="POINT")
-        ld.energy = 1400.0 if idx < 2 else 950.0
-        ld.color = (1.0, 0.72, 0.38) if idx % 2 == 0 else (0.42, 0.85, 1.0)
-        ld.shadow_soft_size = 0.6
-        lo = bpy.data.objects.new(f"{prefix}_LampLight_{idx}", ld)
-        lo.location = (lx + arm_dir * 1.3, ly, 4.6)
+        ld = bpy.data.lights.new(f"{prefix}_LampSpot_{idx}", type="SPOT")
+        ld.energy = 2600.0 if idx < 2 else 1800.0
+        ld.color = (1.0, 0.72, 0.36) if idx % 2 == 0 else (0.45, 0.84, 1.0)
+        ld.spot_size = math.radians(82.0)
+        ld.spot_blend = 0.55
+        ld.shadow_soft_size = 0.45
+        lo = bpy.data.objects.new(f"{prefix}_LampSpot_{idx}", ld)
+        lo.location = (lx + arm_dir * 1.55, ly, 5.1)
+        lo.rotation_euler = (math.radians(8.0), math.radians(arm_dir * 12.0), 0.0)
         bpy.context.scene.collection.objects.link(lo)
         lo.parent = root
 
@@ -240,6 +255,7 @@ def build_urban_street_alley(
         ("WallB", bm_b, mat_wall_b, 0.05),
         ("Road", bm_road, mat_road, 0.0),
         ("Metal", bm_met, mat_metal, 0.02),
+        ("UnlitWin", bm_un, mat_unlit, 0.0),
         ("WarmWin", bm_ww, mat_warm_win, 0.0),
         ("SignCool", bm_sc, mat_cool_sign, 0.0),
         ("SignAcc", bm_sa, mat_acc_sign, 0.0),

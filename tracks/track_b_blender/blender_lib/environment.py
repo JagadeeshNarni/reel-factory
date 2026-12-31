@@ -223,7 +223,12 @@ def build_horizon_courtyard(
     r3d = (art_direction or {}).get("render_3d") or {}
     finish = str(r3d.get("material_finish") or "weathered_realistic")
     bump = 0.26 if finish == "weathered_realistic" else (0.12 if finish == "clean_modern" else 0.16)
-    mat = make_weathered_stone("HorizonGroundMat", base_hex, dark_hex, bump_strength=bump, scale=4.5)
+    mat = make_weathered_stone(
+        "HorizonGroundMat", base_hex, dark_hex,
+        bump_strength=bump, scale=6.5,
+        roughness_base=0.78, ao_distance=1.4, ao_strength=0.58,
+        texture_keyword="cobble",
+    )
     return link_bmesh_object("HorizonCourtyard", bm, material=mat, smooth=False)
 
 
