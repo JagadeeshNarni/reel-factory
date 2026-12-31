@@ -7,14 +7,35 @@ import os
 from pathlib import Path
 from typing import Any
 
+from engine.asset_indexer import load_or_build_catalog, search_catalog
 from engine.polyhaven_fetcher import fetch_cc0_model, fetch_hdri, fetch_pbr_texture
 from engine.script_gen import load_beats
-from engine.utils import ASSETS_DIR, ensure_episode_workspace
+from engine.utils import ASSETS_DIR, REPO_ROOT, ensure_episode_workspace
 
 
-def _find_asset_glb(category: str, name: str, ep_dir: Path) -> Path | None:
+def _find_asset_glb(
+    category: str,
+    name: str,
+    ep_dir: Path,
+    catalog: dict[str, Any] | None = None,
+) -> Path | None:
+    # 1. Check episode-specific assets first
+    ep_assets = ep_dir / "assets"
+    if ep_assets.exists():
+        for ext in (".glb", ".gltf", ".fbx"):
+            cand = ep_assets / f"{name}{ext}"
+            if cand.is_file():
+                return cand
+
+    # 2. Query indexed assets/asset_catalog.json (rebuilt automatically if missing)
+    hit = search_catalog(category, name, catalog=catalog)
+    if hit:
+        cand = REPO_ROOT / hit["relative_path"]
+        if cand.is_file():
+            return cand
+
+    # 3. Direct folder fallback
     search_dirs = [
-        ep_dir / "assets",
         ASSETS_DIR / "3d" / category,
         ASSETS_DIR / "env" / "models" / name,
     ]
@@ -25,12 +46,6 @@ def _find_asset_glb(category: str, name: str, ep_dir: Path) -> Path | None:
             cand = folder / f"{name}{ext}"
             if cand.is_file():
                 return cand
-        # Also match any gltf/glb inside named folder
-        if folder.name == name:
-            for ext in ("*.glb", "*.gltf"):
-                matches = list(folder.glob(ext))
-                if matches:
-                    return matches[0]
     return None
 
 
@@ -41,6 +56,7 @@ def resolve_episode_cast(
     """Resolve HDRIs, PBR textures, humans, animals, foliage, and hero props across all beats."""
     ep_dir = ensure_episode_workspace(episode_id)
     beats = load_beats(episode_id)
+    catalog = load_or_build_catalog()
 
     resolved: dict[str, Any] = {
         "episode_id": episode_id,
@@ -64,9 +80,9 @@ def resolve_episode_cast(
 
         for h in sc.humans:
             if h.role not in resolved["humans"]:
-                glb = _find_asset_glb("characters", h.role, ep_dir)
+                glb = _find_asset_glb("characters", h.role, ep_dir, catalog=catalog)
                 resolved["humans"][h.role] = {
-                    "source": "glb" if glb else "articulated_builder",
+                    "source": "catalog_glb" if glb else "articulated_builder",
                     "path": str(glb) if glb else None,
                     "pose": h.pose,
                     "count": h.count,
@@ -74,25 +90,29 @@ def resolve_episode_cast(
 
         for a in sc.animals:
             if a not in resolved["animals"]:
-                glb = _find_asset_glb("animals", a, ep_dir)
+                glb = _find_asset_glb("animals", a, ep_dir, catalog=catalog)
                 resolved["animals"][a] = {
-                    "source": "glb" if glb else "articulated_builder",
+                    "source": "catalog_glb" if glb else "articulated_builder",
                     "path": str(glb) if glb else None,
                 }
 
         for f in sc.foliage:
             need_trees = True
             if f not in resolved["foliage"]:
-                glb = _find_asset_glb("foliage", f, ep_dir)
+                glb = _find_asset_glb("foliage", f, ep_dir, catalog=catalog)
                 resolved["foliage"][f] = {
-                    "source": "glb" if glb else "articulated_builder",
+                    "source": "catalog_glb" if glb else "articulated_builder",
                     "path": str(glb) if glb else None,
                 }
 
         if b.prop_name and b.prop_name not in resolved["hero_props"]:
-            glb = _find_asset_glb("hero_props", b.prop_name, ep_dir)
+            glb = (
+                _find_asset_glb("hero_props", b.prop_name, ep_dir, catalog=catalog)
+                or _find_asset_glb("structures", b.prop_name, ep_dir, catalog=catalog)
+                or _find_asset_glb("weapons_props", b.prop_name, ep_dir, catalog=catalog)
+            )
             resolved["hero_props"][b.prop_name] = {
-                "source": "glb" if glb else "upgraded_architecture_builder",
+                "source": "catalog_glb" if glb else "upgraded_architecture_builder",
                 "path": str(glb) if glb else None,
                 "kaggle_configured": bool(
                     os.getenv("KAGGLE_3D_URL") or os.getenv("KAGGLE_3D_API_URL")

@@ -18,7 +18,7 @@ Use this skill whenever generating, debugging, or rebuilding dual-format (`short
 2. **Series Plan (`series plan`):** `python -m engine.cli series plan --series-id <sid> --topic "<topic>" --format short|youtube --parts auto`
 3. **Story & Script + Lint (`story` / `script`):** Define `scene_cast` (humans, animals, foliage, VFX, HDRI, `map_spec`) on every beat and pass casual dialogue lint.
 4. **Maps (`map osm` / `map route`):** Fetch real OpenStreetMap 3D city blocks/roads or animated Carto/OSM route basemap (`MapRouteScene.tsx`).
-5. **References, Meshes & Cast (`refs` / `mesh` / `cast`):** Fetch Wikimedia Commons photos, resolve `.glb`s, and cache Poly Haven CC0 HDRI sky + PBR textures + trees into `assets/env/`.
+5. **References, Meshes & Cast (`refs` / `mesh` / `cast`):** Fetch Wikimedia Commons photos, resolve `.glb`s from `assets/asset_catalog.json` (populated via `python -m engine.cli assets ingest --source ref-assets` / `assets index`), and cache Poly Haven CC0 HDRI sky + PBR textures + trees into `assets/env/`.
 6. **Real-vs-3D Gate (`asset-qa`):** Inspect `workspace/<id>/qa_ref_vs_3d.png`.
 7. **Audio & Alignment (`audio` / `align`):** Strictly uses the locked voice from `config/voices.yaml`.
 8. **Hard Anti-Primitive Beat QA (`qa`):** Inspect `workspace/<id>/qa_contact_sheet.png` (no brown voids, no lasagna stacks, no lone cones/blobs, real maps + populated cast + fire/water VFX).

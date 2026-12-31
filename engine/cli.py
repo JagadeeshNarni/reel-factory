@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import sys
 
+from pathlib import Path
+
 from engine.align import align_episode
+from engine.asset_indexer import index_assets, ingest_assets
 from engine.asset_qa import run_asset_qa
 from engine.cast_resolver import resolve_episode_cast
 from engine.map_builder import build_route_map, fetch_osm_layout
@@ -213,6 +216,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     vp_lock.add_argument("--voice", required=True)
     vp_lock.add_argument("--pace", type=float, default=1.05)
+
+    # v4.1 Reusable Asset Organizer & Catalog Indexer
+    p_assets = sub.add_parser("assets", help="Ingest, normalize, rename, and index 3D/env assets")
+    a_sub = p_assets.add_subparsers(dest="assets_cmd", required=True)
+
+    ap_ing = a_sub.add_parser("ingest", help="Extract, deduplicate, convert to .glb, sort, and index assets")
+    ap_ing.add_argument("--source", default="ref-assets", help="Source directory containing raw downloads/zips")
+    ap_ing.add_argument("--no-convert", action="store_true", help="Skip Blender GLB conversion")
+    ap_ing.add_argument("--keep-staging", action="store_true", help="Keep workspace/_asset_staging/ for debugging")
+
+    ap_idx = a_sub.add_parser("index", help="Scan assets/3d and assets/env -> assets/asset_catalog.json")
+    ap_idx.add_argument("--probe", action="store_true", help="Run optional Blender bounding-box/rig probe")
+    ap_idx.add_argument("--max-probe", type=int, default=80)
 
     return parser
 
@@ -433,6 +449,26 @@ def main(argv: list[str] | None = None) -> int:
                 voice=args.voice,
                 pace=args.pace,
             )
+
+    elif args.command == "assets":
+        if args.assets_cmd == "ingest":
+            summary = ingest_assets(
+                source_dir=Path(args.source),
+                convert_to_glb=not args.no_convert,
+                cleanup_staging=not args.keep_staging,
+            )
+            print("\n=== ASSET INGEST SUMMARY ===")
+            for cat, cnt in summary["counts_by_category"].items():
+                samples = ", ".join(summary["samples_by_category"].get(cat, [])[:5])
+                print(f"  {cat:<16} {cnt:>5}  (samples: {samples})")
+            print(f"  Skipped: {summary['skipped_count']} | Total in catalog: {summary['catalog_total_assets']}")
+            if summary["skipped_files"]:
+                print("  Skipped details:", summary["skipped_files"][:10])
+        elif args.assets_cmd == "index":
+            cat = index_assets(probe_blender=args.probe, max_probe=args.max_probe)
+            print("\n=== ASSET CATALOG COUNTS ===")
+            for k, v in cat.get("counts_by_category", {}).items():
+                print(f"  {k:<16} {v:>5}")
 
     return 0
 

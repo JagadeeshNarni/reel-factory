@@ -5,12 +5,14 @@ scripts/*
 !scripts/.gitkeep
 assets/*
 !assets/.gitkeep
+ref-assets/
+ref-assets/*
 workspace/*
 !workspace/.gitkeep
 tracks/track_a_remotion/public/active_episode/*
 !tracks/track_a_remotion/public/active_episode/.gitkeep
 
-# Media & 3D binary artifacts
+# Media, 3D, HDRI & archive binary artifacts
 *.mp4
 *.mov
 *.mkv
@@ -19,7 +21,15 @@ tracks/track_a_remotion/public/active_episode/*
 *.blend
 *.blend1
 *.glb
+*.gltf
 *.fbx
+*.obj
+*.mtl
+*.hdr
+*.exr
+*.zip
+*.rar
+*.7z
 
 # Models, caches, environments, and build outputs
 models/
@@ -33,3 +43,5 @@ tracks/track_a_remotion/out/
 tracks/track_a_remotion/build/
 .DS_Store
 Thumbs.db
+
+ref-assets/

@@ -237,17 +237,22 @@ def _download_basemap_tiles(
 
     for tx in range(x0, x1 + 1):
         for ty in range(y0, y1 + 1):
-            url = f"https://a.basemaps.cartocdn.com/rastertiles/voyager/{zoom}/{tx}/{ty}.png"
-            try:
-                resp = requests.get(url, headers=headers, timeout=15)
-                if resp.status_code == 200:
-                    from io import BytesIO
+            tile_urls = [
+                f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{zoom}/{ty}/{tx}",
+                f"https://tile.openstreetmap.org/{zoom}/{tx}/{ty}.png",
+            ]
+            for url in tile_urls:
+                try:
+                    resp = requests.get(url, headers=headers, timeout=15)
+                    if resp.status_code == 200 and len(resp.content) > 1500:
+                        from io import BytesIO
 
-                    tile = Image.open(BytesIO(resp.content)).convert("RGB")
-                    canvas.paste(tile, ((tx - x0) * 256, (ty - y0) * 256))
-                    fetched_any = True
-            except Exception:
-                pass
+                        tile = Image.open(BytesIO(resp.content)).convert("RGB")
+                        canvas.paste(tile, ((tx - x0) * 256, (ty - y0) * 256))
+                        fetched_any = True
+                        break
+                except Exception:
+                    continue
 
     if not fetched_any:
         # Clean stylized parchment relief grid fallback if offline

@@ -183,12 +183,18 @@ def _build_default_beat_scene(
 
     _populate_scene_cast(scene, beat, episode_dir, frame_start, frame_end)
 
+    env_type = str(sc.get("environment_type", "temple_city"))
+    if env_type == "palace_yajnam":
+        cam_target = (0.0, -1.8, -0.75)
+    else:
+        cam_target = (0.0, 0.0, 0.85)
+
     camera_rails.setup_camera_rail(
         scene,
         camera_hint=beat.get("camera_hint", "low_angle_hero"),
         frame_start=frame_start,
         frame_end=frame_end,
-        target_location=(0.0, 0.0, 0.85),
+        target_location=cam_target,
         video_format=manifest.get("format", "short"),
         angle_offset_deg=angle_offset_deg,
     )
