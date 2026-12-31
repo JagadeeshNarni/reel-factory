@@ -31,6 +31,20 @@ def scan_common_assets_summary() -> dict[str, int]:
     return summary
 
 
+_ANIMATION_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "idle": ("general", "idle", "stand", "breath"),
+    "walk": ("movement_basic", "walk", "movement", "locomotion"),
+    "run": ("movement_advanced", "run", "sprint"),
+    "sit": ("general", "sit", "idle"),
+    "talk": ("general", "talk", "gesture", "idle"),
+    "gesture": ("general", "gesture", "interact"),
+    "combat": ("combat_melee", "melee", "slash", "sword", "attack"),
+    "ranged": ("combat_ranged", "bow", "shoot", "general"),
+    "march": ("movement_basic", "walk", "march"),
+    "ride": ("general", "ride", "sit"),
+}
+
+
 def _match_in_folder(folder: Path, query: str) -> Path | None:
     if not folder.exists():
         return None
@@ -75,13 +89,19 @@ def resolve_asset_path(
         if hit is not None:
             return hit, "assets_override"
 
-    cat_hit = search_catalog(category, query, catalog=catalog)
+    effective_query = query
+    if category == "animations":
+        syns = _ANIMATION_SYNONYMS.get(query.lower().strip())
+        if syns:
+            effective_query = f"{query} {' '.join(syns)}"
+
+    cat_hit = search_catalog(category, effective_query, catalog=catalog)
     if cat_hit:
         cand = REPO_ROOT / cat_hit["relative_path"]
         if cand.is_file():
             return cand, "common_assets"
 
-    direct_hit = _match_in_folder(COMMON_ASSETS_DIR / category, query)
+    direct_hit = _match_in_folder(COMMON_ASSETS_DIR / category, effective_query)
     if direct_hit is not None:
         return direct_hit, "common_assets"
 

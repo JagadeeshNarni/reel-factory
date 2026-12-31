@@ -1,4 +1,4 @@
-"""Final Remotion renderer and paired output packager (output/<id>.mp4 + .md + .txt)."""
+"""Final Remotion renderer and paired output packager (output/<id>.mp4 + output/<id>.txt ONLY)."""
 
 from __future__ import annotations
 
