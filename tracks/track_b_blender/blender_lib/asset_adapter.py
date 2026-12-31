@@ -169,12 +169,10 @@ def adapt_imported_asset(
     if is_character and armatures:
         arm = armatures[0]
         if pose and repo_root is not None:
-            anim_file = anim_loader.find_animation_file(pose, repo_root, episode_dir=episode_dir)
-            if anim_file is not None:
-                bound = anim_loader.load_and_apply_animation(
-                    arm, anim_file, frame_offset=variant_seed * 6
-                )
-                report["animation_bound"] = bool(bound)
+            bound = anim_loader.apply_animation_to_armature(
+                arm, pose, repo_root=repo_root, episode_dir=episode_dir, frame_offset=variant_seed * 6
+            )
+            report["animation_bound"] = bool(bound)
         if not report["animation_bound"]:
             report["relaxed_bones"] = _auto_relax_tpose(arm, variant_seed=variant_seed)
 

@@ -402,6 +402,22 @@ def _make_color_node(nt: bpy.types.NodeTree, rgba: tuple[float, float, float, fl
     return node.outputs["Color"]
 
 
+def make_varied_building_materials(
+    palette: list[str] | None = None,
+) -> tuple[list[bpy.types.Material], list[bpy.types.Material]]:
+    """Create cohesive 60-30-10 PBR wall & roof material lists for OSM surrounding city blocks."""
+    base_cols = palette or ["#B89B79", "#AE9171", "#C2A684", "#9E8264"]
+    wall_mats = [
+        make_plaster_wall(f"OSMWall_{i}", col, variation_seed=i)
+        for i, col in enumerate(base_cols[:4])
+    ]
+    roof_mats = [
+        make_terracotta_roof(f"OSMRoof_{i}", "#8B4E38", variation_seed=i)
+        for i in range(4)
+    ]
+    return wall_mats, roof_mats
+
+
 def make_emissive_glow(
     name: str,
     hex_color: str,

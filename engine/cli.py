@@ -454,8 +454,6 @@ def main(argv: list[str] | None = None) -> int:
             fetch_cc0_model(args.model)
 
     elif args.command == "art-dir":
-        from engine.story_gen import load_story_brief
-
         brief = load_story_brief(args.id)
         override = json.loads(Path(args.spec_json).read_text(encoding="utf-8")) if args.spec_json else None
         spec, report = generate_art_direction(

@@ -237,9 +237,11 @@ def _populate_scene_cast(
 
             char_name = f"Char_{role}_{h_idx:02d}"
             target_h = float(declared_h) if declared_h is not None else scale_rules.SIZE_CLASSES_M.get(size_class, 1.70)
-            # v4.6 Strict Era/Genre Fit Gate: never drop medieval/fantasy tunic models into a modern/cyberpunk night street!
-            if is_urban:
-                print(f"[scene_runner] Era gate: skipped medieval common-assets/characters/ for urban beat -> connected modern builder ({char_name})")
+            # v4.6 Strict Era/Genre Fit Gate: never drop medieval European fantasy/chibi dolls into modern urban or non-European historical beats!
+            era_l = str(sc.get("era") or "").lower()
+            skip_fantasy_chars = is_urban or any(k in era_l for k in ("south_india", "india", "asia", "ancient", "egypt", "modern", "scifi", "cyber"))
+            if skip_fantasy_chars:
+                print(f"[scene_runner] Era gate: skipped European fantasy/chibi common-assets/characters/ for era='{era_l or env_type_l}' -> connected costumed builder ({char_name})")
                 imported_char = None
             else:
                 preferred_chars = ["male_ranger", "female_ranger", "mage", "rogue", "barbarian", "warrior_knight"]
