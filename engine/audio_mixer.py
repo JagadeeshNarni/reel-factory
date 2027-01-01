@@ -10,10 +10,11 @@ import soundfile as sf
 from engine.utils import ASSETS_DIR, COMMON_ASSETS_DIR
 
 
-def find_bgm_track(preferred_name: str | None = None) -> Path | None:
-    """Resolve reusable BGM from video-specific assets/audio/ first, then common-assets/audio/."""
+def find_bgm_track(preferred_name: str | None = None, exclude_paths: set[Path] | None = None) -> Path | None:
+    """Resolve reusable BGM from video-specific assets/audio/bgm/ first, then common-assets/audio/bgm/."""
+    excluded = {p.resolve() for p in (exclude_paths or set())}
     search_dirs = [
-        ASSETS_DIR / "audio" / "bgm", ASSETS_DIR / "audio", ASSETS_DIR / "bgm",
+        ASSETS_DIR / "audio" / "bgm", ASSETS_DIR / "bgm",
         COMMON_ASSETS_DIR / "audio" / "bgm", COMMON_ASSETS_DIR / "audio",
     ]
     for folder in search_dirs:
@@ -21,7 +22,10 @@ def find_bgm_track(preferred_name: str | None = None) -> Path | None:
             continue
         files = sorted(
             f for f in folder.iterdir()
-            if f.is_file() and f.suffix.lower() in (".wav", ".mp3", ".m4a", ".ogg")
+            if f.is_file()
+            and f.suffix.lower() in (".wav", ".mp3", ".m4a", ".ogg")
+            and f.resolve() not in excluded
+            and not any(tok in f.stem.lower() for tok in ("voice", "narration", "master_audio"))
         )
         if not files:
             continue
@@ -212,16 +216,17 @@ def build_soundscape(voice_wav: Path, beats: list, out_dir: Path, cfg: dict) -> 
     music = music * target_gain * duck_gain
     sf.write(str(music_path), music, sr, subtype="FLOAT")
     sfx = np.zeros_like(voice)
-    for beat in beats[1:]:
-        cue = make_whoosh_sfx(sample_rate=sr)
-        pos = max(0, min(len(sfx), int(beat.start_sec * sr)))
-        n = min(len(cue), len(sfx) - pos)
-        sfx[pos:pos+n] += cue[:n]
-        if beat.emotion == "dramatic_reveal":
-            riser = make_riser_sfx(sample_rate=sr)
-            end = max(0, min(len(sfx), int(beat.start_sec * sr)))
-            start = max(0, end - len(riser))
-            sfx[start:end] += riser[len(riser) - (end - start):]
+    if cfg.get("enable_beat_transitions", False):
+        for beat in beats[1:]:
+            cue = make_whoosh_sfx(sample_rate=sr)
+            pos = max(0, min(len(sfx), int(beat.start_sec * sr)))
+            n = min(len(cue), len(sfx) - pos)
+            sfx[pos:pos+n] += cue[:n]
+            if beat.emotion == "dramatic_reveal":
+                riser = make_riser_sfx(sample_rate=sr)
+                end = max(0, min(len(sfx), int(beat.start_sec * sr)))
+                start = max(0, end - len(riser))
+                sfx[start:end] += riser[len(riser) - (end - start):]
     for beat in beats:
         sfx_path = find_sfx(getattr(beat, "sfx_cue", None))
         if sfx_path is None:

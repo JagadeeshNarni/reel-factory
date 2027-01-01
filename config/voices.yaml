@@ -44,6 +44,7 @@ backends:
     env_key: ELEVENLABS_API_KEY
     model_id: eleven_multilingual_v2
     recommended_speakers:
+    - X0n7uKqfZgFpR0DVSNg1
     - pNInz6obpgDQGcFmaJgB
     - EXAVITQu4vr4xnSDxMaL
     - ErXwobaYiN019PkySvjV
@@ -87,6 +88,7 @@ languages:
     fallback_backend: edge_tts
     default_voice: te-IN-MohanNeural
     fallback_voice: te-IN-MohanNeural
+    elevenlabs_voice_id: X0n7uKqfZgFpR0DVSNg1
     locked: true
     pace: 1.06
     sarvam_lang: te-IN
@@ -118,6 +120,7 @@ audio_mix:
   lra: 11.0
   bgm_volume_db: -20.0
   sfx_volume_db: -8.0
+  enable_beat_transitions: false
   duck_threshold: 0.03
   duck_ratio: 6
   duck_attack_ms: 25

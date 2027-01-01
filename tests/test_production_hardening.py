@@ -278,7 +278,7 @@ class SoundscapeTests(unittest.TestCase):
                   patch("engine.utils.run_cmd", side_effect=fake_run)):
                 audio_mixer.build_soundscape(
                     voice_path, beats, root,
-                    load_yaml("voices.yaml")["audio_mix"],
+                    {**load_yaml("voices.yaml")["audio_mix"], "enable_beat_transitions": True},
                 )
             music, _ = sf.read(root / "music_stem.wav")
             sfx, _ = sf.read(root / "sfx_stem.wav")
