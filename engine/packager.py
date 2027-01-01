@@ -10,15 +10,26 @@ from engine.schema import EpisodeManifest, SocialUploadPackage, twitter_weighted
 from engine.script_gen import load_social
 from engine.stager import stage_episode
 from engine.story_gen import load_story_brief
-from engine.utils import OUTPUT_DIR, REMOTION_DIR, ensure_episode_workspace, run_cmd
+from engine.utils import OUTPUT_DIR, REMOTION_DIR, ensure_episode_workspace, probe_media_duration, run_cmd
 
 
 def _npx_executable() -> str:
     return shutil.which("npx.cmd") or shutil.which("npx") or "npx"
 
 
+def _validate_3d_beat_files(manifest: EpisodeManifest, ep_dir: Path) -> None:
+    for beat in manifest.beats:
+        if beat.render_track != "track_b_3d":
+            continue
+        path = ep_dir / "beats" / f"beat_{beat.index:02d}.mp4"
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing animated 3D beat: {path}")
+        if probe_media_duration(path) <= 0:
+            raise ValueError(f"Empty or invalid 3D beat: {path}")
+
+
 def render_final_video(episode_id: str) -> Path:
-    """Ensure 3D beats (if any) and active_episode are synced, then render final MP4 via Remotion."""
+    """Ensure 3D beats (if any) and the episode are synced, then render via Remotion."""
     ep_dir = ensure_episode_workspace(episode_id)
     manifest = stage_episode(
         episode_id,
@@ -26,6 +37,7 @@ def render_final_video(episode_id: str) -> Path:
         still_only=False,
         debug_safe_zones=False,
     )
+    _validate_3d_beat_files(manifest, ep_dir)
 
     out_mp4 = ep_dir / f"{episode_id}.mp4"
     npx = _npx_executable()
@@ -35,6 +47,7 @@ def render_final_video(episode_id: str) -> Path:
         "render",
         manifest.composition_id,
         str(out_mp4),
+        f"--props={json.dumps({'episodeId': episode_id}, separators=(',', ':'))}",
         "--codec=h264",
         "--audio-codec=aac",
         "--log=error",

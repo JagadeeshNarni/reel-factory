@@ -11,6 +11,7 @@ import {
 import {EpisodePalette, MapSpec, MapStyleSpec} from '../types';
 
 interface MapRouteSceneProps {
+  episodeId: string;
   mapSpec: MapSpec;
   palette: EpisodePalette;
   fontFamily: string;
@@ -18,6 +19,7 @@ interface MapRouteSceneProps {
 }
 
 export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
+  episodeId,
   mapSpec,
   palette,
   fontFamily,
@@ -77,7 +79,7 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
       >
         {mapSpec.basemap_image && (
           <Img
-            src={staticFile(`active_episode/${mapSpec.basemap_image}`)}
+            src={staticFile(`episodes/${episodeId}/${mapSpec.basemap_image}`)}
             style={{
               width: '100%',
               height: '100%',

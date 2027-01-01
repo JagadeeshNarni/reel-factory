@@ -17,8 +17,6 @@ import soundfile as sf
 from engine.script_gen import load_beats
 from engine.story_gen import load_story_brief
 from engine.utils import (
-    ASSETS_DIR,
-    COMMON_ASSETS_DIR,
     MODELS_DIR,
     SCRIPTS_DIR,
     ensure_episode_workspace,
@@ -323,6 +321,8 @@ def _synth_edge_tts(
     voice: str,
     language: str,
     voices_cfg: dict[str, Any],
+    rate: str = "+5%",
+    pitch: str = "+1Hz",
 ) -> None:
     import asyncio
     import edge_tts
@@ -330,7 +330,7 @@ def _synth_edge_tts(
     tmp_mp3 = out_wav.with_suffix(".mp3")
 
     async def _run() -> None:
-        comm = edge_tts.Communicate(text=text, voice=voice, rate="+4%")
+        comm = edge_tts.Communicate(text=text, voice=voice, rate=rate, pitch=pitch)
         await comm.save(str(tmp_mp3))
 
     asyncio.run(_run())
@@ -368,44 +368,6 @@ def _synth_external_cmd(
         raise RuntimeError(f"External TTS command did not produce {out_wav}")
 
 
-def _find_optional_bgm() -> Path | None:
-    """Check video-specific assets/audio/ (and assets/bgm/) first, then common-assets/audio/."""
-    for bgm_dir in (
-        ASSETS_DIR / "audio" / "bgm",
-        ASSETS_DIR / "audio",
-        ASSETS_DIR / "bgm",
-        COMMON_ASSETS_DIR / "audio" / "bgm",
-        COMMON_ASSETS_DIR / "audio",
-    ):
-        if not bgm_dir.exists():
-            continue
-        for ext in ("*.wav", "*.mp3", "*.m4a", "*.ogg"):
-            matches = sorted(bgm_dir.glob(ext))
-            if matches:
-                return matches[0]
-    return None
-
-
-def _find_optional_sfx(cue: str | None) -> Path | None:
-    """Check video-specific assets/audio/sfx/ (and assets/sfx/) first, then common-assets/audio/sfx/."""
-    if not cue:
-        return None
-    for sfx_dir in (
-        ASSETS_DIR / "audio" / "sfx",
-        ASSETS_DIR / "audio",
-        ASSETS_DIR / "sfx",
-        COMMON_ASSETS_DIR / "audio" / "sfx",
-        COMMON_ASSETS_DIR / "audio",
-    ):
-        if not sfx_dir.exists():
-            continue
-        for ext in (".wav", ".mp3", ".ogg"):
-            cand = sfx_dir / f"{cue}{ext}"
-            if cand.is_file():
-                return cand
-    return None
-
-
 def _resolve_episode_voice(
     language: str,
     voices_cfg: dict[str, Any],
@@ -413,7 +375,12 @@ def _resolve_episode_voice(
     voice_override: str | None = None,
 ) -> tuple[str, str, str | None]:
     lang_cfg = voices_cfg["languages"].get(language, voices_cfg["languages"]["en"])
-    if lang_cfg.get("locked", False):
+    if backend_override:
+        backend = backend_override
+        if backend != lang_cfg["backend"] and not voice_override:
+            raise ValueError(f"Specify a voice for the selected {backend!r} backend")
+        voice = voice_override or lang_cfg["default_voice"]
+    elif lang_cfg.get("locked", False):
         backend = lang_cfg["backend"]
         voice = lang_cfg["default_voice"]
     else:
@@ -426,7 +393,7 @@ def _resolve_episode_voice(
         voice = voice_override or lang_cfg.get("default_voice", "am_adam")
 
     reason = None
-    if backend == "sarvam":
+    if backend == "sarvam" and not backend_override:
         env_key = voices_cfg["backends"]["sarvam"].get("env_key", "SARVAM_API_KEY")
         if not os.getenv(env_key, "").strip():
             backend = lang_cfg.get("fallback_backend")
@@ -457,16 +424,54 @@ def generate_audio(
     print(f"[tts] Episode voice for '{brief.language}': {backend}/{voice}")
 
     provider = PROVIDER_REGISTRY[backend]
-    beat_wavs: list[Path] = []
     pause_sec = 0.22
     cursor = 0.0
     combined_samples: list[np.ndarray] = []
     master_sr: int | None = None
+    phrase_meta: list[dict[str, Any]] = []
 
-    for beat in beats:
+    for beat_index, beat in enumerate(beats):
         beat_wav = ep_dir / f"tts_beat_{beat.index:02d}.wav"
-        provider(beat.narration, beat_wav, voice, brief.language, voices_cfg)
-        data, sr = sf.read(str(beat_wav), dtype="float32")
+        next_is_reveal = beat_index + 1 < len(beats) and beats[beat_index + 1].emotion == "dramatic_reveal"
+        beat_gap = 0.0 if backend == "edge_tts" and next_is_reveal else pause_sec
+        if backend == "edge_tts":
+            parts: list[np.ndarray] = []
+            phrase_cfg = voices_cfg["backends"]["edge_tts"]["phrase_prosody"]
+            phrases = split_into_expressive_phrases(beat.narration)
+            first_text, first_style = phrases[0]
+            phrases[0] = (first_text, {
+                "curious_hook": "hook_punch", "suspense": "suspense_slow",
+                "dramatic_reveal": "shock_twist", "excited": "excited_action",
+                "urgent_cliffhanger": "cta_punch", "energetic_cta": "cta_punch",
+                "warm_storyteller": "warm_storyteller",
+            }.get(beat.emotion, first_style))
+            for index, (text, style) in enumerate(phrases):
+                settings = phrase_cfg[style]
+                next_is_twist = index + 1 < len(phrases) and phrases[index + 1][1] == "shock_twist"
+                pause_after = (float(voices_cfg["dramatic_pause_s"])
+                               if next_is_twist or (index == len(phrases) - 1 and next_is_reveal)
+                               else float(settings["pause_after_s"]))
+                phrase_wav = ep_dir / f"tts_beat_{beat.index:02d}_phrase_{index + 1:02d}.wav"
+                _synth_edge_tts(text, phrase_wav, voice, brief.language, voices_cfg,
+                                rate=settings["rate"], pitch=settings["pitch"])
+                samples, sr = sf.read(str(phrase_wav), dtype="float32")
+                if samples.ndim > 1:
+                    samples = samples.mean(axis=1)
+                if master_sr is not None and sr != master_sr:
+                    raise ValueError(f"TTS sample rate changed from {master_sr} to {sr}")
+                master_sr = sr
+                start = cursor + sum(len(p) for p in parts) / sr
+                parts.append(samples)
+                parts.append(np.zeros(int(sr * pause_after), dtype="float32"))
+                phrase_meta.append({"beat": beat.index, "text": text, "style": style,
+                                    "backend": backend, "voice": voice, "rate": settings["rate"],
+                                    "pitch": settings["pitch"], "start_sec": round(start, 3),
+                                    "pause_after_s": pause_after})
+            data = np.concatenate(parts)
+            sf.write(str(beat_wav), data, sr, subtype="PCM_16")
+        else:
+            provider(beat.narration, beat_wav, voice, brief.language, voices_cfg)
+            data, sr = sf.read(str(beat_wav), dtype="float32")
         if data.ndim > 1:
             data = data.mean(axis=1)
         if master_sr is None:
@@ -474,12 +479,11 @@ def generate_audio(
         dur = len(data) / sr
 
         beat.start_sec = round(cursor, 3)
-        beat.end_sec = round(cursor + dur + pause_sec, 3)
+        beat.end_sec = round(cursor + dur + beat_gap, 3)
         cursor = beat.end_sec
 
         combined_samples.append(data)
-        combined_samples.append(np.zeros(int(sr * pause_sec), dtype="float32"))
-        beat_wavs.append(beat_wav)
+        combined_samples.append(np.zeros(int(sr * beat_gap), dtype="float32"))
 
     # Save raw stitched narration
     raw_voice_wav = ep_dir / "raw_narration.wav"
@@ -492,99 +496,18 @@ def generate_audio(
     (SCRIPTS_DIR / f"{episode_id}_beats.json").write_text(beats_payload, encoding="utf-8")
     (ep_dir / "beats.json").write_text(beats_payload, encoding="utf-8")
 
-    # Mix optional BGM/SFX from assets/ (gracefully skips if assets/ is empty)
-    master_wav = ep_dir / "master_audio.wav"
-    ffmpeg = resolve_ffmpeg()
-    mix_cfg = voices_cfg.get("audio_mix", {})
-    target_lufs = mix_cfg.get("target_lufs", -14.0)
-    true_peak = mix_cfg.get("true_peak_db", -1.5)
-    lra = mix_cfg.get("lra", 11.0)
+    from engine.audio_mixer import build_soundscape
 
-    assets_used: list[str] = []
-    bgm_path = _find_optional_bgm()
-    sfx_events: list[tuple[float, Path]] = []
-    for beat in beats:
-        sfx_path = _find_optional_sfx(beat.sfx_cue)
-        if sfx_path:
-            sfx_events.append((beat.start_sec, sfx_path))
-            assets_used.append(str(sfx_path.relative_to(ASSETS_DIR.parent)))
-
-    if bgm_path is None and not sfx_events:
-        # Clean voice-only -14 LUFS loudness normalization
-        cmd = [
-            ffmpeg,
-            "-y",
-            "-i",
-            str(raw_voice_wav),
-            "-af",
-            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            str(master_wav),
-        ]
-        run_cmd(cmd)
-    else:
-        inputs = ["-i", str(raw_voice_wav)]
-        filter_parts: list[str] = ["[0:a]aresample=48000,aformat=channel_layouts=stereo[voice]"]
-        mix_labels: list[str] = ["[voice]"]
-        idx_counter = 1
-
-        if bgm_path:
-            assets_used.append(str(bgm_path.relative_to(ASSETS_DIR.parent)))
-            inputs.extend(["-stream_loop", "-1", "-i", str(bgm_path)])
-            bgm_db = mix_cfg.get("bgm_volume_db", -18.0)
-            thresh = mix_cfg.get("duck_threshold", 0.03)
-            ratio = mix_cfg.get("duck_ratio", 6)
-            attack = mix_cfg.get("duck_attack_ms", 25)
-            release = mix_cfg.get("duck_release_ms", 250)
-            filter_parts.append(
-                f"[{idx_counter}:a]aresample=48000,aformat=channel_layouts=stereo,volume={bgm_db}dB[bgm_raw];"
-                f"[voice]asplit=2[voice_main][voice_sc];"
-                f"[bgm_raw][voice_sc]sidechaincompress=threshold={thresh}:ratio={ratio}:attack={attack}:release={release}[bgm_duck]"
-            )
-            mix_labels = ["[voice_main]", "[bgm_duck]"]
-            idx_counter += 1
-
-        sfx_db = mix_cfg.get("sfx_volume_db", -8.0)
-        for start_sec, sfx_path in sfx_events:
-            inputs.extend(["-i", str(sfx_path)])
-            delay_ms = int(start_sec * 1000)
-            lbl = f"[sfx{idx_counter}]"
-            filter_parts.append(
-                f"[{idx_counter}:a]aresample=48000,aformat=channel_layouts=stereo,"
-                f"volume={sfx_db}dB,adelay={delay_ms}|{delay_ms}{lbl}"
-            )
-            mix_labels.append(lbl)
-            idx_counter += 1
-
-        n_mix = len(mix_labels)
-        filter_parts.append(
-            f"{''.join(mix_labels)}amix=inputs={n_mix}:duration=first:dropout_transition=0,"
-            f"loudnorm=I={target_lufs}:TP={true_peak}:LRA={lra}[outa]"
-        )
-        cmd = [
-            ffmpeg,
-            "-y",
-            *inputs,
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            "[outa]",
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            str(master_wav),
-        ]
-        run_cmd(cmd)
+    master_wav, assets_used = build_soundscape(
+        raw_voice_wav, beats, ep_dir, voices_cfg["audio_mix"]
+    )
 
     duration = probe_media_duration(master_wav)
     meta = {
         "tts_backend": backend,
         "voice": voice,
         "fallback_reason": fallback_reason,
+        "phrases": phrase_meta,
         "duration_seconds": round(duration, 3),
         "assets_used": sorted(set(assets_used)),
     }

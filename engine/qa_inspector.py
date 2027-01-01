@@ -252,6 +252,7 @@ def run_qa_inspection(
             manifest.composition_id,
             str(still_path),
             f"--frame={mid_frame}",
+            f"--props={json.dumps({'episodeId': episode_id}, separators=(',', ':'))}",
             "--log=error",
         ]
         print(f"[qa] Rendering midpoint still for beat {beat.index} (frame {mid_frame}) ...")

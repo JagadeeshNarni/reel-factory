@@ -1,8 +1,8 @@
 # Remotion Design System (Track A & Post-Overlay)
 
 ## Data-Driven Loading
-- All episode data MUST load from `staticFile('active_episode/episode_manifest.json')` (plus `captions.json`, `master_audio.wav`, and `beats/*.mp4` inside `active_episode/`).
-- `engine/stager.py` syncs `workspace/<id>/` into gitignored `tracks/track_a_remotion/public/active_episode/` before every QA or render step.
+- All episode data MUST load from `staticFile('episodes/<id>/episode_manifest.json')` (plus `captions.json`, `master_audio.wav`, and `beats/*.mp4` in the same episode directory). Pass `episodeId` as a Remotion input prop.
+- `engine/stager.py` syncs `workspace/<id>/` into gitignored `tracks/track_a_remotion/public/episodes/<id>/` before every QA or render step.
 - Zero episode-specific files or components may live in `tracks/track_a_remotion/src/`.
 
 ## 9:16 Safe Zones (1080x1920)

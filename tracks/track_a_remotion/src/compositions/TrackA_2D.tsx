@@ -51,6 +51,7 @@ export const Beat2DStage: React.FC<{
     return (
       <AbsoluteFill>
         <MapRouteScene
+          episodeId={manifest.episode_id}
           mapSpec={routeSpec}
           palette={palette}
           fontFamily={fonts.display}
@@ -150,7 +151,7 @@ export const Beat2DStage: React.FC<{
   );
 };
 
-export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({manifest, captions}) => {
+export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({episodeId, manifest, captions}) => {
   const {fps} = useVideoConfig();
   const fonts = getFontStack(manifest.language);
   const surfaceTexture =
@@ -182,7 +183,7 @@ export const TrackA_2D: React.FC<ActiveEpisodeProps> = ({manifest, captions}) =>
       })}
 
       {manifest.audio_file && (
-        <Audio src={staticFile(`active_episode/${manifest.audio_file}`)} />
+        <Audio src={staticFile(`episodes/${episodeId}/${manifest.audio_file}`)} />
       )}
 
       {/* v4.0 Clean Cinematic Frame: bottom subtitles ONLY (show_top_hud = false globally) */}

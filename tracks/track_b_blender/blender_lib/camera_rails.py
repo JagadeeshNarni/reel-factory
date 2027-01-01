@@ -56,7 +56,9 @@ def setup_camera_rail(
     cam_data.lens = lens_map.get(camera_hint, 35.0 if video_format == "youtube" else 34.0)
     cam_data.clip_start = 0.1
     cam_data.clip_end = 1600.0
-    cam_data.dof.use_dof = True
+    if camera_hint == "overhead":
+        cam_data.type = "ORTHO"
+    cam_data.dof.use_dof = camera_hint != "overhead"
     cam_data.dof.focus_object = target
     cam_data.dof.aperture_fstop = 4.5 if camera_hint in ("top_down_layout", "aerial_top_down", "drone_descend") else 3.2
     cam = bpy.data.objects.new("MainCamera", cam_data)
@@ -79,7 +81,12 @@ def setup_camera_rail(
         t = i / max(1, steps)
         frame = int(round(frame_start + t * total))
 
-        if camera_hint in ("top_down_layout", "aerial_top_down"):
+        if camera_hint == "overhead":
+            x, y = target_location[0], target_location[1]
+            z = target_location[2] + 400.0 - t * 80.0
+            cam_data.ortho_scale = 560.0 - t * 100.0
+            cam_data.keyframe_insert(data_path="ortho_scale", frame=frame)
+        elif camera_hint in ("top_down_layout", "aerial_top_down"):
             # High-angle bird's-eye descending reveal over high-res ortho + PBR OSM layout
             angle = math.radians(-18.0 + angle_offset_deg + t * 32.0)
             radius = (86.0 - t * 18.0) * dist_scale

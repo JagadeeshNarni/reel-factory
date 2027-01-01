@@ -13,6 +13,8 @@ workspace/*
 !workspace/.gitkeep
 tracks/track_a_remotion/public/active_episode/*
 !tracks/track_a_remotion/public/active_episode/.gitkeep
+tracks/track_a_remotion/public/episodes/*
+!tracks/track_a_remotion/public/episodes/.gitkeep
 
 # Media, 3D, HDRI & archive binary artifacts
 *.mp4

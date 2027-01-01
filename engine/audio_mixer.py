@@ -12,7 +12,10 @@ from engine.utils import ASSETS_DIR, COMMON_ASSETS_DIR
 
 def find_bgm_track(preferred_name: str | None = None) -> Path | None:
     """Resolve reusable BGM from video-specific assets/audio/ first, then common-assets/audio/."""
-    search_dirs = [ASSETS_DIR / "audio", COMMON_ASSETS_DIR / "audio"]
+    search_dirs = [
+        ASSETS_DIR / "audio" / "bgm", ASSETS_DIR / "audio", ASSETS_DIR / "bgm",
+        COMMON_ASSETS_DIR / "audio" / "bgm", COMMON_ASSETS_DIR / "audio",
+    ]
     for folder in search_dirs:
         if not folder.is_dir():
             continue
@@ -27,6 +30,18 @@ def find_bgm_track(preferred_name: str | None = None) -> Path | None:
                 if preferred_name.lower() in f.stem.lower():
                     return f
         return files[0]
+    return None
+
+
+def find_sfx(cue: str | None) -> Path | None:
+    if not cue:
+        return None
+    for folder in (ASSETS_DIR / "audio" / "sfx", ASSETS_DIR / "audio", ASSETS_DIR / "sfx",
+                   COMMON_ASSETS_DIR / "audio" / "sfx", COMMON_ASSETS_DIR / "audio"):
+        for ext in (".wav", ".mp3", ".ogg"):
+            candidate = folder / f"{cue}{ext}"
+            if candidate.is_file():
+                return candidate
     return None
 
 
@@ -145,3 +160,87 @@ def mix_voice_with_bgm(
     mixed = np.clip(voice + bed, -0.98, 0.98).astype(np.float32)
     sf.write(str(out_wav), mixed, sr, subtype="PCM_16")
     return out_wav
+
+
+def build_soundscape(voice_wav: Path, beats: list, out_dir: Path, cfg: dict) -> tuple[Path, list[str]]:
+    """Create separate stems and master the mix; Edge synthesis itself requires internet."""
+    from scipy.ndimage import uniform_filter1d
+    from scipy.signal import resample_poly
+    from math import gcd
+    from engine.utils import resolve_ffmpeg, run_cmd
+
+    voice_path = out_dir / "voice_stem.wav"
+    run_cmd([resolve_ffmpeg(), "-y", "-loglevel", "error", "-i", str(voice_wav),
+             "-af", "highpass=f=80,equalizer=f=3000:t=q:w=1.2:g=2.5,acompressor=threshold=0.1:ratio=2",
+             str(voice_path)])
+    voice, sr = sf.read(str(voice_path), dtype="float32")
+    if voice.ndim > 1:
+        voice = voice.mean(axis=1)
+    if len(voice) == 0:
+        raise ValueError("Narration is empty")
+    bgm_path = find_bgm_track()
+    music_path = out_dir / "music_stem.wav"
+    used = []
+    if bgm_path:
+        music, music_sr = sf.read(str(bgm_path), dtype="float32")
+        if music.ndim > 1:
+            music = music.mean(axis=1)
+        if not len(music):
+            raise ValueError(f"Empty music track: {bgm_path}")
+        if music_sr != sr:
+            g = gcd(sr, music_sr)
+            music = resample_poly(music, sr // g, music_sr // g).astype(np.float32)
+        music = np.tile(music, (len(voice) + len(music) - 1) // len(music))[:len(voice)]
+        used.append(str(bgm_path))
+    else:
+        generate_subtle_ambient_pad(len(voice) / sr, music_path, sample_rate=sr, duck_db=0)
+        music, _ = sf.read(str(music_path), dtype="float32")
+        used.append("procedural ambient pad")
+    music_rms = float(np.sqrt(np.mean(music ** 2)))
+    envelope = np.sqrt(np.maximum(0, uniform_filter1d(
+        voice ** 2, size=max(1, int(sr * float(cfg["speech_envelope_ms"]) / 1000))
+    )))
+    speech = envelope > float(cfg["duck_threshold"])
+    voice_rms = float(np.sqrt(np.mean(voice[speech] ** 2))) if speech.any() else 0.0
+    if music_rms <= 0 or voice_rms <= 0:
+        raise ValueError("Music or speech contains no measurable signal")
+    target_gain = voice_rms * 10 ** (float(cfg.get("bgm_volume_db", -20)) / 20) / music_rms
+    duck_gain = uniform_filter1d(
+        np.where(speech, 1.0, 10 ** (float(cfg["pause_bgm_gain_db"]) / 20)).astype(np.float32),
+        size=max(1, int(sr * float(cfg["duck_release_ms"]) / 1000)),
+    )
+    music = music * target_gain * duck_gain
+    sf.write(str(music_path), music, sr, subtype="FLOAT")
+    sfx = np.zeros_like(voice)
+    for beat in beats[1:]:
+        cue = make_whoosh_sfx(sample_rate=sr)
+        pos = max(0, min(len(sfx), int(beat.start_sec * sr)))
+        n = min(len(cue), len(sfx) - pos)
+        sfx[pos:pos+n] += cue[:n]
+        if beat.emotion == "dramatic_reveal":
+            riser = make_riser_sfx(sample_rate=sr)
+            end = max(0, min(len(sfx), int(beat.start_sec * sr)))
+            start = max(0, end - len(riser))
+            sfx[start:end] += riser[len(riser) - (end - start):]
+    for beat in beats:
+        sfx_path = find_sfx(getattr(beat, "sfx_cue", None))
+        if sfx_path is None:
+            continue
+        cue, cue_sr = sf.read(str(sfx_path), dtype="float32")
+        if cue.ndim > 1:
+            cue = cue.mean(axis=1)
+        if cue_sr != sr:
+            g = gcd(sr, cue_sr)
+            cue = resample_poly(cue, sr // g, cue_sr // g).astype(np.float32)
+        pos = max(0, min(len(sfx), int(beat.start_sec * sr)))
+        n = min(len(cue), len(sfx) - pos)
+        sfx[pos:pos+n] += cue[:n] * 10 ** (float(cfg.get("sfx_volume_db", -8)) / 20)
+        used.append(str(sfx_path))
+    sf.write(str(out_dir / "sfx_stem.wav"), sfx, sr, subtype="FLOAT")
+    premix = out_dir / "premix.wav"
+    sf.write(str(premix), voice + music + sfx, sr, subtype="FLOAT")
+    master = out_dir / "master_audio.wav"
+    run_cmd([resolve_ffmpeg(), "-y", "-loglevel", "error", "-i", str(premix),
+             "-af", f"loudnorm=I={cfg['target_lufs']}:TP={cfg['true_peak_db']}:LRA={cfg['lra']}",
+             "-ar", "48000", "-ac", "2", str(master)])
+    return master, used

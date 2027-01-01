@@ -64,6 +64,8 @@ export interface TypographySpec {
 export interface Render2DSpec {
   surface_texture: 'none' | 'paper' | 'fabric' | 'film_grain' | 'halftone' | 'grid';
   stroke_style: 'none' | 'solid' | 'dashed' | 'ink_rough';
+  subject_shadow_opacity: number;
+  background_dim_factor: number;
   motion_feel: 'snappy' | 'cinematic_slow' | 'energetic' | 'suspenseful';
   spring_damping: number;
   transition_style: 'cut' | 'crossfade' | 'wipe' | 'zoom_match';
@@ -205,6 +207,7 @@ export interface CaptionToken {
 }
 
 export type ActiveEpisodeProps = {
+  episodeId: string;
   manifest: EpisodeManifest;
   captions: CaptionToken[];
 };

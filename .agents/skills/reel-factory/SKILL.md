@@ -10,7 +10,7 @@ Use this skill whenever generating, debugging, or rebuilding dual-format (`short
 ## Two-Folder Asset Architecture
 - **Fixed Core (Git-tracked):** `engine/`, `config/`, `tracks/track_a_remotion/src/`, `tracks/track_b_blender/blender_lib/`.
 - **Reusable Common Library (Gitignored, flat layout):** `common-assets/{animals,animations,characters,foliage,hero_props,structures,weapons_props}`, `common-assets/env/`, `common-assets/audio/`.
-- **Video-Specific Assets (Gitignored, safe to wipe between videos):** `assets/` (`assets/hero_props/`, `assets/audio/`, `assets/refs/`), `scripts/`, `workspace/`, `output/`, `tracks/track_a_remotion/public/active_episode/`.
+- **Video-Specific Assets (Gitignored, safe to wipe between videos):** `assets/` (`assets/hero_props/`, `assets/audio/`, `assets/refs/`), `scripts/`, `workspace/`, `output/`, `tracks/track_a_remotion/public/episodes/<id>/`.
 
 ## End-to-End v4.1 Pipeline
 1. **Voice Setup (once per language):** `voice audition` -> `voice lock` (persisted in `config/voices.yaml`).
@@ -20,7 +20,7 @@ Use this skill whenever generating, debugging, or rebuilding dual-format (`short
 5. **References & Dynamic Art Direction (`refs` / `art-dir`):** Generates a fresh `ArtDirectionSpec` per topic (extracting authentic colors from fetched ref photos when available) with WCAG AA (`>= 4.5:1`) contrast validation against `config/visual_guardrails.yaml`.
 6. **Smart `common-assets/` Reuse (`common-assets inventory` / `cast` / `mesh`):** Always inspect `common-assets/` first to reuse genuinely fitting assets (`fit_score >= 0.65`). **NEVER** force off-era, off-biome, or mismatched assets — log `skipped_common_asset_reason` and fall through to `assets/` / Kaggle `mesh_gen` / dynamic procedural builders.
 6. **Real-vs-3D Gate (`asset-qa`):** Inspect `workspace/<id>/qa_ref_vs_3d.png`.
-7. **Audio & Alignment (`audio` / `align`):** Uses the locked voice, or the logged language-specific fallback only when the Sarvam key is missing. A configured key's provider errors must not switch voices. BGM/SFX checks `assets/audio/` then `common-assets/audio/`.
+7. **Audio & Alignment (`audio` / `align`):** Uses the configured language voice, defaulting to zero-key Edge-TTS (which requires internet). External providers are explicit opt-ins; provider errors must not silently switch voices. BGM/SFX checks `assets/audio/` then `common-assets/audio/`.
 8. **Hard Scale & Anti-Primitive Beat QA (`qa`):** Inspect `qa_contact_sheet.png` — reject out-of-scale characters (`>20%` off declared height or `>15%` of tall landmark), white cone fire, cloned blank characters, single-color uniform buildings, or any top-of-screen HUD pills/badges.
 9. **Render (`render`) & Package (`package`):** Exports `output/<id>.mp4` + **strictly `output/<id>.txt` ONLY** (zero `.md`). For multi-part series, **HARD STOP after Part 1**.
 

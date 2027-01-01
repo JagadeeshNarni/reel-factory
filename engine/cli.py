@@ -90,7 +90,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mesh.add_argument("--backend", default=None)
     p_mesh.add_argument("--series-id", default=None)
     p_mesh.add_argument("--strict", action="store_true")
-    p_mesh.add_argument("--allow-proxy-landmarks", action="store_true", help="Explicitly allow procedural proxy landmarks when no real .glb or Image-to-3D worker exists")
+    p_mesh.add_argument("--allow-proxy-landmarks", action="store_true", help="Allow a proxy when the optional local_or_kaggle_api backend has no endpoint (local_drop already permits proxies)")
 
     p_aqa = sub.add_parser("asset-qa", help="Render 4-angle Blender turntable side-by-side with real reference photo")
     p_aqa.add_argument("--id", required=True)
@@ -98,14 +98,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audio = sub.add_parser("audio", help="Synthesize narration and mix master_audio.wav (-14 LUFS)")
     p_audio.add_argument("--id", required=True)
-    p_audio.add_argument("--backend", default=None, help="Override an unlocked voice; locked Sarvam voices use their configured fallback only when the key is missing")
-    p_audio.add_argument("--voice", default=None)
+    p_audio.add_argument("--backend", default=None, help="Explicitly select a TTS provider (a different provider requires --voice)")
+    p_audio.add_argument("--voice", default=None, help="Voice ID for the selected provider")
 
     p_align = sub.add_parser("align", help="Run WhisperX alignment -> captions.json + subtitles.srt")
     p_align.add_argument("--id", required=True)
     p_align.add_argument("--proportional", action="store_true")
 
-    p_stage = sub.add_parser("stage", help="Build manifest, render 3D beats if needed, and sync active_episode/")
+    p_stage = sub.add_parser("stage", help="Build manifest, render 3D beats if needed, and sync the episode")
     p_stage.add_argument("--id", required=True)
     p_stage.add_argument("--skip-3d", action="store_true")
     p_stage.add_argument("--still-only", action="store_true")
@@ -349,7 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(
             f"[stage] Synced {manifest.episode_id} ({manifest.width}x{manifest.height}, "
-            f"{manifest.duration_frames} frames) to active_episode/"
+            f"{manifest.duration_frames} frames) to the episode's Remotion directory"
         )
 
     elif args.command == "qa":

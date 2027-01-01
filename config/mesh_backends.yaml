@@ -21,10 +21,10 @@ backends:
     timeout_sec: 240
 
   local_drop:
-    description: "Auto-detect manually placed .glb/.gltf files in workspace/<id>/assets/ or assets/3d/hero_props/"
+    description: "Auto-detect manually placed .glb/.gltf files, otherwise record a proxy for visual QA"
     search_dirs:
       - "workspace/{episode_id}/assets"
-      - "assets/3d/hero_props"
+      - "assets/hero_props"
 
 proxy_policy:
   allow_textured_proxy_when_unconfigured: true

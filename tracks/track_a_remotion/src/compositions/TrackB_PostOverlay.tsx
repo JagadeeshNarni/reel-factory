@@ -20,6 +20,7 @@ export type TrackBPostProps = ActiveEpisodeProps & {
 };
 
 export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
+  episodeId,
   manifest,
   captions,
   availableBeatVideos = {},
@@ -59,12 +60,12 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
               <AbsoluteFill style={{backgroundColor: palette.background}}>
                 {mediaMode === 'mp4' && beat.video_file ? (
                   <OffthreadVideo
-                    src={staticFile(`active_episode/${beat.video_file}`)}
+                    src={staticFile(`episodes/${episodeId}/${beat.video_file}`)}
                     style={{width: '100%', height: '100%', objectFit: 'cover'}}
                   />
                 ) : mediaMode === 'still' ? (
                   <Img
-                    src={staticFile(`active_episode/beats/beat_${padded}_still.png`)}
+                    src={staticFile(`episodes/${episodeId}/beats/beat_${padded}_still.png`)}
                     style={{width: '100%', height: '100%', objectFit: 'cover'}}
                   />
                 ) : (
@@ -103,7 +104,7 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
       })}
 
       {manifest.audio_file && (
-        <Audio src={staticFile(`active_episode/${manifest.audio_file}`)} />
+        <Audio src={staticFile(`episodes/${episodeId}/${manifest.audio_file}`)} />
       )}
 
       {/* v4.0 Clean Cinematic Frame: bottom subtitles ONLY (zero top HUD pills or badges) */}

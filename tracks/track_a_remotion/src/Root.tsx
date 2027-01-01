@@ -54,15 +54,17 @@ const FALLBACK_MANIFEST: EpisodeManifest = {
   created_at: new Date(0).toISOString(),
 };
 
-async function loadActiveEpisode(): Promise<{
+async function loadActiveEpisode(episodeId: string): Promise<{
   manifest: EpisodeManifest;
   captions: CaptionToken[];
   availableBeatVideos: Record<number, 'mp4' | 'still'>;
 }> {
-  try {
-    const res = await fetch(staticFile('active_episode/episode_manifest.json'));
+  if (!episodeId) return {manifest: FALLBACK_MANIFEST, captions: [], availableBeatVideos: {}};
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(episodeId)) throw new Error('Invalid episode ID');
+  {
+    const res = await fetch(staticFile(`episodes/${episodeId}/episode_manifest.json`));
     if (!res.ok) {
-      return {manifest: FALLBACK_MANIFEST, captions: [], availableBeatVideos: {}};
+      throw new Error(`Episode manifest not found: ${episodeId}`);
     }
     const manifest = (await res.json()) as EpisodeManifest;
 
@@ -70,7 +72,7 @@ async function loadActiveEpisode(): Promise<{
     if (manifest.captions_file) {
       try {
         const capRes = await fetch(
-          staticFile(`active_episode/${manifest.captions_file}`)
+          staticFile(`episodes/${episodeId}/${manifest.captions_file}`)
         );
         if (capRes.ok) {
           captions = (await capRes.json()) as CaptionToken[];
@@ -87,7 +89,7 @@ async function loadActiveEpisode(): Promise<{
       if (beat.video_file) {
         try {
           const vidRes = await fetch(
-            staticFile(`active_episode/${beat.video_file}`),
+            staticFile(`episodes/${episodeId}/${beat.video_file}`),
             {method: 'HEAD'}
           );
           if (vidRes.ok) {
@@ -100,7 +102,7 @@ async function loadActiveEpisode(): Promise<{
       }
       try {
         const stillRes = await fetch(
-          staticFile(`active_episode/beats/beat_${padded}_still.png`),
+          staticFile(`episodes/${episodeId}/beats/beat_${padded}_still.png`),
           {method: 'HEAD'}
         );
         if (stillRes.ok) {
@@ -112,8 +114,6 @@ async function loadActiveEpisode(): Promise<{
     }
 
     return {manifest, captions, availableBeatVideos};
-  } catch {
-    return {manifest: FALLBACK_MANIFEST, captions: [], availableBeatVideos: {}};
   }
 }
 
@@ -128,17 +128,18 @@ export const RemotionRoot: React.FC = () => {
         width={FALLBACK_MANIFEST.width}
         height={FALLBACK_MANIFEST.height}
         defaultProps={{
+          episodeId: '',
           manifest: FALLBACK_MANIFEST,
           captions: [],
         }}
-        calculateMetadata={async () => {
-          const {manifest, captions} = await loadActiveEpisode();
+        calculateMetadata={async ({props}) => {
+          const {manifest, captions} = await loadActiveEpisode(props.episodeId);
           return {
             durationInFrames: Math.max(1, manifest.duration_frames),
             fps: manifest.fps,
             width: manifest.width,
             height: manifest.height,
-            props: {manifest, captions},
+            props: {episodeId: props.episodeId, manifest, captions},
           };
         }}
       />
@@ -150,19 +151,20 @@ export const RemotionRoot: React.FC = () => {
         width={FALLBACK_MANIFEST.width}
         height={FALLBACK_MANIFEST.height}
         defaultProps={{
+          episodeId: '',
           manifest: FALLBACK_MANIFEST,
           captions: [],
           availableBeatVideos: {},
         }}
-        calculateMetadata={async () => {
+        calculateMetadata={async ({props}) => {
           const {manifest, captions, availableBeatVideos} =
-            await loadActiveEpisode();
+            await loadActiveEpisode(props.episodeId);
           return {
             durationInFrames: Math.max(1, manifest.duration_frames),
             fps: manifest.fps,
             width: manifest.width,
             height: manifest.height,
-            props: {manifest, captions, availableBeatVideos},
+            props: {episodeId: props.episodeId, manifest, captions, availableBeatVideos},
           };
         }}
       />

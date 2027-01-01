@@ -1,4 +1,4 @@
-default_backend: kokoro_onnx
+default_backend: edge_tts
 model_cache_dir: models/kokoro
 backends:
   kokoro_onnx:
@@ -51,12 +51,21 @@ backends:
     description: Pluggable external / Kaggle TTS worker command hook
     env_cmd: KAGGLE_TTS_HOOK_CMD
   edge_tts:
-    description: Logged language-specific fallback when the Sarvam key is missing
+    description: Zero-key online Edge TTS (internet required)
+    phrase_prosody:
+      hook_punch: {rate: "+14%", pitch: "+4Hz", pause_after_s: 0.20}
+      curious_question: {rate: "+8%", pitch: "+5Hz", pause_after_s: 0.26}
+      build_up: {rate: "+5%", pitch: "+1Hz", pause_after_s: 0.16}
+      warm_storyteller: {rate: "+5%", pitch: "+1Hz", pause_after_s: 0.18}
+      suspense_slow: {rate: "-10%", pitch: "-3Hz", pause_after_s: 0.42}
+      shock_twist: {rate: "+15%", pitch: "+6Hz", pause_after_s: 0.22}
+      excited_action: {rate: "+15%", pitch: "+6Hz", pause_after_s: 0.16}
+      cta_punch: {rate: "+12%", pitch: "+4Hz", pause_after_s: 0.12}
 languages:
   en:
-    backend: sarvam
+    backend: edge_tts
     fallback_backend: kokoro_onnx
-    default_voice: girish_en_documentary
+    default_voice: en-IN-PrabhatNeural
     fallback_voice: am_adam
     locked: true
     pace: 1.06
@@ -64,9 +73,9 @@ languages:
     chirp_locale: en-IN
     whisperx_lang: en
   en-in:
-    backend: sarvam
+    backend: edge_tts
     fallback_backend: kokoro_onnx
-    default_voice: girish_en_documentary
+    default_voice: en-IN-PrabhatNeural
     fallback_voice: af_heart
     locked: true
     pace: 1.06
@@ -74,9 +83,9 @@ languages:
     chirp_locale: en-IN
     whisperx_lang: en
   te:
-    backend: sarvam
+    backend: edge_tts
     fallback_backend: edge_tts
-    default_voice: chiranjeevi_te_stories
+    default_voice: te-IN-MohanNeural
     fallback_voice: te-IN-MohanNeural
     locked: true
     pace: 1.06
@@ -84,9 +93,9 @@ languages:
     chirp_locale: te-IN
     whisperx_lang: te
   ta:
-    backend: sarvam
+    backend: edge_tts
     fallback_backend: edge_tts
-    default_voice: gokul_ta_narration
+    default_voice: ta-IN-ValluvarNeural
     fallback_voice: ta-IN-ValluvarNeural
     locked: true
     pace: 1.06
@@ -94,9 +103,9 @@ languages:
     chirp_locale: ta-IN
     whisperx_lang: ta
   hi:
-    backend: sarvam
+    backend: edge_tts
     fallback_backend: edge_tts
-    default_voice: girish_hi_devotional
+    default_voice: hi-IN-MadhurNeural
     fallback_voice: hi-IN-MadhurNeural
     locked: true
     pace: 1.06
@@ -107,9 +116,12 @@ audio_mix:
   target_lufs: -14.0
   true_peak_db: -1.5
   lra: 11.0
-  bgm_volume_db: -18.0
+  bgm_volume_db: -20.0
   sfx_volume_db: -8.0
   duck_threshold: 0.03
   duck_ratio: 6
   duck_attack_ms: 25
   duck_release_ms: 250
+  speech_envelope_ms: 200
+  pause_bgm_gain_db: 3.0
+dramatic_pause_s: 0.42

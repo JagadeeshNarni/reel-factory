@@ -15,7 +15,7 @@ from engine.utils import ASSETS_DIR, COMMON_ASSETS_DIR, WORKSPACE_DIR, ensure_ep
 
 
 class RealAssetRequiredError(RuntimeError):
-    """Raised in v4.6 when a real-mode hero landmark has no exact .glb and no Image-to-3D worker."""
+    """Raised in strict mode when no real hero landmark is available."""
 
 
 def _kaggle_url(cfg: dict[str, Any]) -> str:
@@ -111,9 +111,8 @@ def generate_hero_meshes(
 ) -> dict[str, dict[str, Any]]:
     """Resolve or generate textured .glb hero meshes for each referenced subject.
 
-    Never silently falls back to bare untextured primitives: if no Image-to-3D backend
-    is configured and no .glb is dropped, writes a rich palette-matched architectural/stylized
-    proxy spec + actionable setup notice (or raises if strict=True).
+    Local mode records a proxy spec when no exact mesh is available. The proxy
+    still requires visual QA; creating the spec does not establish fidelity.
     """
     ep_dir = ensure_episode_workspace(episode_id)
     assets_out = (
@@ -179,23 +178,16 @@ def generate_hero_meshes(
                 print(f"[mesh_gen] Notice ({backend}): {exc}")
 
         elif backend in ("tripo_api", "meshy_api"):
-            try:
-                _generate_via_cloud_api(backend, ref_path, target_glb, backends_cfg.get(backend, {}))
-            except Exception as exc:
-                if strict or not allow_proxy_landmarks:
-                    raise
-                print(f"[mesh_gen] Notice ({backend}): {exc}")
-
-        elif strict or not allow_proxy_landmarks:
+            _generate_via_cloud_api(backend, ref_path, target_glb, backends_cfg.get(backend, {}))
+        elif backend != "local_drop":
+            raise ValueError(f"Unknown mesh backend: {backend}")
+        elif strict:
             raise RealAssetRequiredError(
-                f"Real-world hero asset required for '{prop_name}' — refusing silent fake-box substitution.\n"
-                f"  Reference image : {ref_path}\n"
-                f"  Option A        : Drop exact textured .glb into assets/hero_props/{prop_name}.glb\n"
-                f"  Option B        : Start Kaggle 3D worker and set KAGGLE_3D_API_URL in .env\n"
-                f"  Option C        : Re-run with --allow-proxy-landmarks to explicitly allow a procedural proxy."
+                f"Strict mode requires a real hero asset for '{prop_name}'. "
+                f"Drop an exact textured .glb into assets/hero_props/ or select a working backend."
             )
 
-        # 3. Palette-matched multi-part textured architectural/stylized proxy spec (only when explicitly allowed)
+        # A proxy specification is not proof of reference fidelity.
         proxy_spec_path = assets_out / f"{prop_name}_proxy_spec.json"
         proxy_spec = {
             "prop_name": prop_name,
@@ -204,9 +196,8 @@ def generate_hero_meshes(
             "dominant_palette": ref_item.dominant_palette,
             "mode": "textured_architectural_proxy",
             "action_notice": (
-                "No Image-to-3D backend configured or .glb dropped yet. "
-                "Set KAGGLE_3D_API_URL in .env (with DEFAULT_MESH_BACKEND=local_or_kaggle_api) "
-                "or drop a real textured .glb into assets/hero_props/ for photoreal geometry."
+                "No exact mesh is available. Inspect the procedural proxy against the reference; "
+                "drop a suitable textured .glb into assets/hero_props/ to upgrade it."
             ),
         }
         proxy_spec_path.write_text(json.dumps(proxy_spec, indent=2), encoding="utf-8")

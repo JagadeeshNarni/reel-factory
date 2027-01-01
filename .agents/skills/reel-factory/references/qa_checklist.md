@@ -33,7 +33,7 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
     - **FAIL** if one entire side of a night street is a blank unlit cliff.
 11. **v4.6 Asset Adapter, Real-World Fidelity & Wet Asphalt Rules:**
     - **FAIL** if any character has T-pose arm span (`width > 0.55 * height`), missing/black head geometry, or off-era clothing for the scene.
-    - **FAIL** if a `real`-mode hero landmark uses generic procedural boxes when `--allow-proxy-landmarks` was NOT passed (`RealAssetRequiredError`).
+    - **FAIL** if a `real`-mode hero landmark uses generic procedural boxes or does not match the reference, regardless of proxy settings.
     - **FAIL** if `qa_map_vs_layout.png` or `qa_ref_vs_3d.png` shows structural/layout mismatch against real internet references.
     - **FAIL** if wet night asphalt renders tan/brown/beige instead of dark charcoal with selective glossy reflections.
 12. **v5.0 Camera Motion, Exposure, Mercator Maps & Expressive Voice Rules:**
@@ -41,7 +41,7 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
     - **FAIL** if consecutive beats reuse the exact same camera preset/angle, or if chalky near-white exposure (`dominant_60` luminance `> 0.78` on non-snow/marble topics) bleaches the scene.
     - **FAIL** if any route map pin falls outside its exact EPSG:3857 Web Mercator pixel coordinate (`> 2px` error) or lands in the ocean.
     - **FAIL** if any character lies sideways/clips below `Z=0` or fails `width <= 0.55 * height`.
-    - **FAIL** if `SARVAM_API_KEY` is set and TTS silently falls back to robotic Edge-TTS instead of Sarvam per-beat emotion prosody (`te: chiranjeevi`, `en/hi: girish`, `ta: gokul`).
+    - **FAIL** if synthesis silently switches from the episode's selected provider or voice. Edge-TTS is the default zero-key online provider; explicitly selected external providers must surface errors.
 13. **v5.1 Live-Motion, Zero-Duplicate & Expressive Phrase Audio Rules:**
     - **FAIL** if any 3D beat uses a static midpoint `.png` in final output instead of an animated `beat_XX.mp4` (`<OffthreadVideo>`).
     - **FAIL** if caption-masked `analyze_video_motion` reports either sampled pair below the configured `2.0` MAD threshold, or if two beats share duplicate scene renders.

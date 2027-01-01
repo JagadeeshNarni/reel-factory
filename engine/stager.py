@@ -1,9 +1,10 @@
-"""Episode manifest builder, Blender runner hook, and Remotion active_episode stager."""
+"""Episode manifest builder, Blender runner hook, and Remotion episode stager."""
 
 from __future__ import annotations
 
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from engine.schema import EpisodeManifest
 from engine.script_gen import load_beats
 from engine.story_gen import load_story_brief
 from engine.utils import (
-    ACTIVE_EPISODE_DIR,
+    EPISODES_DIR,
     BLENDER_LIB_DIR,
     ensure_episode_workspace,
     load_yaml,
@@ -163,38 +164,47 @@ def run_blender_scene(
 
 
 def sync_to_active_episode(episode_id: str) -> Path:
-    """Clean and sync workspace/<id> artifacts into tracks/track_a_remotion/public/active_episode/."""
+    """Sync one episode without touching other staged episodes."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", episode_id):
+        raise ValueError(f"Invalid episode ID: {episode_id!r}")
     ep_dir = ensure_episode_workspace(episode_id)
-    ACTIVE_EPISODE_DIR.mkdir(parents=True, exist_ok=True)
-
-    # Remove previous staged files while preserving .gitkeep
-    for item in ACTIVE_EPISODE_DIR.iterdir():
-        if item.name == ".gitkeep":
-            continue
-        if item.is_dir():
-            shutil.rmtree(item)
-        else:
-            item.unlink()
+    destination = EPISODES_DIR / episode_id
+    destination.mkdir(parents=True, exist_ok=True)
 
     for fname in ("episode_manifest.json", "master_audio.wav", "captions.json", "subtitles.srt"):
         src = ep_dir / fname
+        staged = destination / fname
         if src.exists():
-            shutil.copy2(src, ACTIVE_EPISODE_DIR / fname)
+            shutil.copy2(src, staged)
+        elif staged.is_file():
+            staged.unlink()
 
-    # Sync rendered 3D beat MP4s / stills
+    # Do not stage Blender's in-progress image sequences or retain deleted beat media.
     beats_src = ep_dir / "beats"
-    if beats_src.exists() and any(beats_src.iterdir()):
-        shutil.copytree(beats_src, ACTIVE_EPISODE_DIR / "beats", dirs_exist_ok=True)
+    beats_dest = destination / "beats"
+    media_pattern = re.compile(r"beat_\d+(?:_still)?\.(?:mp4|png)")
+    media = {
+        path.name: path for path in beats_src.iterdir()
+        if path.is_file() and media_pattern.fullmatch(path.name)
+    } if beats_src.is_dir() else {}
+    if beats_dest.is_dir():
+        for path in beats_dest.iterdir():
+            if path.is_file() and media_pattern.fullmatch(path.name) and path.name not in media:
+                path.unlink()
+    if media:
+        beats_dest.mkdir(parents=True, exist_ok=True)
+        for path in media.values():
+            shutil.copy2(path, beats_dest / path.name)
 
     # Sync optional per-episode assets & maps (OSM/route basemaps)
     ep_assets = ep_dir / "assets"
     if ep_assets.exists() and any(ep_assets.iterdir()):
-        shutil.copytree(ep_assets, ACTIVE_EPISODE_DIR / "assets", dirs_exist_ok=True)
+        shutil.copytree(ep_assets, destination / "assets", dirs_exist_ok=True)
     ep_maps = ep_dir / "maps"
     if ep_maps.exists() and any(ep_maps.iterdir()):
-        shutil.copytree(ep_maps, ACTIVE_EPISODE_DIR / "maps", dirs_exist_ok=True)
+        shutil.copytree(ep_maps, destination / "maps", dirs_exist_ok=True)
 
-    return ACTIVE_EPISODE_DIR
+    return destination
 
 
 def stage_episode(
@@ -204,7 +214,7 @@ def stage_episode(
     beat_index: int | None = None,
     debug_safe_zones: bool = False,
 ) -> EpisodeManifest:
-    """Build manifest, optionally render Blender 3D beats, and sync to Remotion active_episode/."""
+    """Build manifest, optionally render Blender 3D beats, and sync the isolated episode."""
     manifest = build_manifest(episode_id, debug_safe_zones=debug_safe_zones)
     has_3d = any(b.render_track == "track_b_3d" for b in manifest.beats)
     if render_3d and has_3d:

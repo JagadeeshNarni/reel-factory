@@ -24,7 +24,7 @@ Fixed core stays 100% generic, dynamic, and tracked in Git; all assets and gener
 - **Part-1 Series Gate:** When `total_parts > 1`, render Part 1 ONLY and **HARD STOP** for user confirmation before Parts 2..N.
 
 ## Strict Git Hygiene
-- **Gitignored:** `common-assets/*`, `assets/*`, `ref-assets/`, `scripts/*`, `workspace/*`, `output/*`, `tracks/track_a_remotion/public/active_episode/*`, `models/`, `.venv/`, media/3D binaries. `git status` MUST stay clean.
+- **Gitignored:** `common-assets/*`, `assets/*`, `ref-assets/`, `scripts/*`, `workspace/*`, `output/*`, `tracks/track_a_remotion/public/episodes/*`, `models/`, `.venv/`, media/3D binaries. `git status` MUST stay clean.
 
 ## Reference Skill
 Consult `.agents/skills/reel-factory/SKILL.md` and its `references/` before creating or modifying episodes.

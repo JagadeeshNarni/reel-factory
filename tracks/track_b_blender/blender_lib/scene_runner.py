@@ -28,6 +28,7 @@ from blender_lib import (
     asset_adapter,
     camera_rails,
     cast_builders,
+    cast_selection,
     cutaway,
     environment,
     lighting,
@@ -85,66 +86,23 @@ def _configure_mp4_output(scene: bpy.types.Scene, output_path: Path) -> None:
 
 def _import_common_or_video_glb(
     category: str,
-    query: str,
+    asset_path: Path,
     episode_dir: Path,
     target_height_m: float,
     location: tuple[float, float, float],
     rotation_z_deg: float = 0.0,
     pose: str | None = None,
 ) -> bpy.types.Object | None:
-    """Resolve and import a real .glb/.fbx from video-specific assets/ -> flat common-assets/<category>/,
-    auto-normalizing to exact real-world metric height at Z=ground_z and optionally binding Blender 5.3 animation.
-    """
-    search_dirs = [
-        REPO_ROOT / "assets" / category,
-        REPO_ROOT / "assets",
-        episode_dir / "assets",
-        REPO_ROOT / "common-assets" / category,
-    ]
-    q_tokens = [t for t in query.lower().replace("-", "_").split("_") if len(t) >= 3]
-    expanded = set(q_tokens)
-    for t in q_tokens:
-        if t.endswith("s") and len(t) > 3:
-            expanded.add(t[:-1])
-
-    best_path: Path | None = None
-    best_score = 0
-    for folder in search_dirs:
-        if not folder.exists():
-            continue
-        for ext in ("*.glb", "*.gltf", "*.fbx"):
-            for cand in sorted(folder.glob(ext)):
-                stem_l = cand.stem.lower()
-                if category == "characters" and any(
-                    frag in stem_l for frag in ("_arms", "_body", "_feet", "_legs", "_bracer", "_belt", "_boot", "_kneepad", "_hood", "_pauldron", "building_", "parking_", "archery_", "blacksmith_")
-                ):
-                    continue
-                if stem_l == query.lower():
-                    best_path = cand
-                    best_score = 999
-                    break
-                score = sum(3 for t in expanded if t in stem_l.split("_")) + sum(2 for t in expanded if t in stem_l)
-                if score > best_score:
-                    best_score = score
-                    best_path = cand
-        if best_path is not None:
-            break
-
-    if best_path is None:
-        return None
-
+    """Import and adapt an asset selected by the episode's cast resolver."""
     before = set(bpy.data.objects)
-    try:
-        if best_path.suffix.lower() == ".fbx":
-            bpy.ops.import_scene.fbx(filepath=str(best_path))
-        else:
-            bpy.ops.import_scene.gltf(filepath=str(best_path))
-    except Exception:
-        return None
+    if asset_path.suffix.lower() == ".fbx":
+        bpy.ops.import_scene.fbx(filepath=str(asset_path))
+    else:
+        bpy.ops.import_scene.gltf(filepath=str(asset_path))
 
     imported = [o for o in bpy.data.objects if o not in before]
     if not imported:
-        return None
+        raise RuntimeError(f"Imported asset contains no objects: {asset_path}")
 
     root = scale_rules.normalize_asset_height(
         imported,
@@ -159,16 +117,17 @@ def _import_common_or_video_glb(
         if arm is not None:
             anim_loader.apply_animation_to_armature(arm, pose, repo_root=REPO_ROOT, episode_dir=episode_dir)
 
-    if root is not None:
-        asset_adapter.adapt_imported_asset(
-            imported,
-            root,
-            category=category,
-            pose=pose,
-            repo_root=REPO_ROOT,
-            episode_dir=episode_dir,
-            is_character=(category == "characters"),
-        )
+    if root is None:
+        raise RuntimeError(f"Could not normalize imported asset: {asset_path}")
+    asset_adapter.adapt_imported_asset(
+        imported,
+        root,
+        category=category,
+        pose=pose,
+        repo_root=REPO_ROOT,
+        episode_dir=episode_dir,
+        is_character=(category == "characters"),
+    )
 
     return root
 
@@ -184,6 +143,10 @@ def _populate_scene_cast(
     Returns expected_heights dict for strict metric scale validation.
     """
     sc = beat.get("scene_cast") or {}
+    cast_path = episode_dir / "cast_manifest.json"
+    cast = json.loads(cast_path.read_text(encoding="utf-8")) if cast_path.is_file() else {}
+    if not cast_path.is_file():
+        print("[scene_runner] No cast manifest; using procedural cast. Run cast to resolve assets.")
     env_type = str(sc.get("environment_type", "outdoor_plaza"))
     ground_z = 0.0
     expected_heights: dict[str, float] = {}
@@ -238,17 +201,11 @@ def _populate_scene_cast(
 
             char_name = f"Char_{role}_{h_idx:02d}"
             target_h = float(declared_h) if declared_h is not None else scale_rules.SIZE_CLASSES_M.get(size_class, 1.70)
-            # v4.6 Strict Era/Genre Fit Gate: never drop medieval European fantasy/chibi dolls into modern urban or non-European historical beats!
-            era_l = str(sc.get("era") or "").lower()
-            skip_fantasy_chars = is_urban or any(k in era_l for k in ("south_india", "india", "asia", "ancient", "egypt", "modern", "scifi", "cyber"))
-            if skip_fantasy_chars:
-                print(f"[scene_runner] Era gate: skipped European fantasy/chibi common-assets/characters/ for era='{era_l or env_type_l}' -> connected costumed builder ({char_name})")
-                imported_char = None
-            else:
-                preferred_chars = ["male_ranger", "female_ranger", "mage", "rogue", "barbarian", "warrior_knight"]
-                char_query = role if any(k in role.lower() for k in ("ranger", "rogue", "mage", "knight", "barbarian")) else preferred_chars[h_idx % len(preferred_chars)]
+            asset_path = cast_selection.resolved_asset_path(cast, "humans", role)
+            imported_char = None
+            if asset_path:
                 imported_char = _import_common_or_video_glb(
-                    "characters", char_query, episode_dir, target_h, (hx, hy, ground_z), rot_deg, pose=action
+                    "characters", asset_path, episode_dir, target_h, (hx, hy, ground_z), rot_deg, pose=action
                 )
             if imported_char is not None:
                 imported_char.name = char_name
@@ -283,7 +240,8 @@ def _populate_scene_cast(
             else scale_rules.SIZE_CLASSES_M["animal_medium"]
         )
         loc = (-11.0 + a_idx * 8.0, -16.5, ground_z)
-        imported = _import_common_or_video_glb("animals", animal, episode_dir, target_h, loc, 20.0 - a_idx * 18.0)
+        asset_path = cast_selection.resolved_asset_path(cast, "animals", animal)
+        imported = _import_common_or_video_glb("animals", asset_path, episode_dir, target_h, loc, 20.0 - a_idx * 18.0) if asset_path else None
         if imported is None:
             cast_builders.build_animal(
                 name=f"Animal_{animal}_{a_idx:02d}",
@@ -295,17 +253,16 @@ def _populate_scene_cast(
     # 4. Metric foliage trees (prefer real non-apple 3D GLB trees from common-assets/foliage/)
     foliage_list = sc.get("foliage") or []
     tree_spots = [(-11.5, -10.5), (12.0, -10.0), (-16.5, 4.0), (17.0, 5.5), (-14.0, -21.0), (14.5, -21.0)]
-    preferred_trees = ["kn_tree_oak", "common_tree_1", "common_tree_2", "cypress_tree"]
     for t_idx, f_kind in enumerate(foliage_list[:6]):
         tx, ty = tree_spots[t_idx % len(tree_spots)]
         target_h = scale_rules.SIZE_CLASSES_M["foliage_tree"] + (t_idx % 3) * 1.1
-        tree_q = preferred_trees[t_idx % len(preferred_trees)]
+        asset_path = cast_selection.resolved_asset_path(cast, "foliage", f_kind)
         imported_tree = _import_common_or_video_glb(
-            "foliage", tree_q, episode_dir, target_h, (tx, ty, ground_z), t_idx * 47.0
-        )
+            "foliage", asset_path, episode_dir, target_h, (tx, ty, ground_z), t_idx * 47.0
+        ) if asset_path else None
         if imported_tree is not None:
             live_motion.apply_wind_sway(imported_tree, frame_start=frame_start, frame_end=frame_end, strength_deg=2.6, seed=t_idx)
-            print(f"[scene_runner] Loaded real foliage GLB: query={tree_q}")
+            print(f"[scene_runner] Loaded resolved foliage: {asset_path}")
         else:
             t_objs = cast_builders.build_foliage_tree(
                 name=f"Tree_{f_kind}_{t_idx:02d}",
@@ -450,6 +407,8 @@ def _build_default_beat_scene(
     elif is_urban:
         cam_target = (0.0, 6.0, 3.2)
         cam_hint = "street_alley"
+    elif cam_hint == "overhead":
+        cam_target = (0.0, 0.0, 0.0)
     elif cam_hint in ("top_down_layout", "drone_descend"):
         cam_target = (0.0, -4.0, 8.0)
     else:

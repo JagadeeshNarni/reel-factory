@@ -21,6 +21,7 @@ OUTPUT_DIR = REPO_ROOT / "output"
 MODELS_DIR = REPO_ROOT / "models"
 REMOTION_DIR = REPO_ROOT / "tracks" / "track_a_remotion"
 ACTIVE_EPISODE_DIR = REMOTION_DIR / "public" / "active_episode"
+EPISODES_DIR = REMOTION_DIR / "public" / "episodes"
 BLENDER_LIB_DIR = REPO_ROOT / "tracks" / "track_b_blender" / "blender_lib"
 
 load_dotenv(REPO_ROOT / ".env")
