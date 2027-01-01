@@ -187,6 +187,7 @@ class StoryBrief(BaseModel):
     premise: str
     target_duration_sec: float = Field(default=60.0, ge=8.0, le=600.0)
     source_notes: list[str] = Field(default_factory=list)
+    key_story_beats: list[str] = Field(default_factory=list)
     story_bible: StoryBible | None = None
     spatial_cues: list[str] = Field(default_factory=list)
     created_at: str = Field(
@@ -301,6 +302,7 @@ class Beat(BaseModel):
     svg_icon: str | None = None
     render_track: Literal["track_a_2d", "track_b_3d"] | None = None
     video_file: str | None = None
+    covers_key_beat: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _check_times(self) -> "Beat":

@@ -188,13 +188,54 @@ def analyze_dialogue_quality(beats: list[Beat], brief: StoryBrief) -> dict[str, 
                 f"Beat {beats[-1].index} (outro_cta): missing required '{ending}' CTA keyword ({keywords})."
             )
 
+    # Story completeness & narrative depth checks (prevents rushed/skipped details)
+    total_words = sum(beat_word_counts.values())
+    if brief.target_duration_sec >= 35.0 and len(beats) < 6:
+        issues.append(
+            f"Narrative depth too thin: only {len(beats)} beat(s) for a {brief.target_duration_sec:.0f}s story "
+            "(min 6 beats: hook, reveal_bridge, 3+ body details, outro_cta)."
+        )
+    if len(beats) >= 5:
+        roles = [b.role for b in beats]
+        if "reveal_bridge" not in roles:
+            issues.append("Story arc missing 'reveal_bridge' beat after the hook.")
+        if roles.count("body") < 2:
+            issues.append(
+                f"Story arc has only {roles.count('body')} 'body' escalation beat(s) (min 2 so key details aren't skipped)."
+            )
+
+    covered_key_beats: list[int] = []
+    missing_key_beats: list[str] = []
+    if brief.key_story_beats:
+        explicit_covered = {
+            b.covers_key_beat for b in beats if b.covers_key_beat is not None
+        }
+        all_narration_l = " ".join(b.narration.lower() for b in beats)
+        for idx, point in enumerate(brief.key_story_beats, 1):
+            tokens = [
+                w for w in re.findall(r"[^\s.,!?…;:()]+", point.lower()) if len(w) >= 4
+            ]
+            keyword_hit = bool(tokens) and any(t in all_narration_l for t in tokens)
+            if idx in explicit_covered or keyword_hit:
+                covered_key_beats.append(idx)
+            else:
+                missing_key_beats.append(f"{idx}. {point}")
+                issues.append(
+                    f"Missing required story detail #{idx}: {point!r}. "
+                    f"Cover it in narration (and optionally set covers_key_beat={idx})."
+                )
+
     return {
         "passed": len(issues) == 0,
         "issue_count": len(issues),
         "avg_sentence_words": round(avg_words, 2),
         "max_sentence_words": max_sent_len,
+        "total_words": total_words,
+        "beat_count": len(beats),
         "beat_word_counts": beat_word_counts,
         "energy_punctuation_count": energy_punct_count,
+        "covered_key_beats": covered_key_beats,
+        "missing_key_beats": missing_key_beats,
         "issues": issues,
     }
 

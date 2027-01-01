@@ -64,6 +64,11 @@ def validate_story_brief(brief: StoryBrief) -> list[str]:
             issues.append("Fiction mode requires a StoryBible (protagonist, setting, 3-act arc, payoff).")
         elif len(brief.story_bible.three_act_arc) < 3:
             issues.append("StoryBible.three_act_arc must contain all 3 acts (Hook, Turn, Payoff).")
+    if brief.target_duration_sec >= 35.0 and not brief.key_story_beats:
+        issues.append(
+            "Story is >= 35s with empty key_story_beats. List must-cover details "
+            "(who, why, inciting event, turning point, twist/payoff) so the script never skips them."
+        )
     return issues
 
 
@@ -221,6 +226,12 @@ def _render_story_markdown(brief: StoryBrief) -> str:
                 "",
             ]
         )
+
+    if brief.key_story_beats:
+        lines.append("## Must-Cover Story Checklist")
+        for idx, pt in enumerate(brief.key_story_beats, 1):
+            lines.append(f"{idx}. [ ] {pt}")
+        lines.append("")
 
     lines.extend(
         [
