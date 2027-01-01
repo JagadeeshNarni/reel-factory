@@ -5,18 +5,48 @@ import {
   Img,
   OffthreadVideo,
   Sequence,
+  interpolate,
   staticFile,
+  useCurrentFrame,
   useVideoConfig,
 } from 'remotion';
-import {CaptionBar} from '../components/CaptionBar';
-import {SurfaceFilter} from '../components/SurfaceFilter';
-import {SafeZoneDebug} from '../components/SafeZoneDebug';
-import {getFontStack} from '../fonts';
-import {ActiveEpisodeProps, EpisodePalette} from '../types';
-import {Beat2DStage} from './TrackA_2D';
+import { CaptionBar } from '../components/CaptionBar';
+import { SurfaceFilter } from '../components/SurfaceFilter';
+import { SafeZoneDebug } from '../components/SafeZoneDebug';
+import { getFontStack } from '../fonts';
+import { ActiveEpisodeProps, EpisodePalette } from '../types';
+import { Beat2DStage } from './TrackA_2D';
 
 export type TrackBPostProps = ActiveEpisodeProps & {
   availableBeatVideos?: Record<number, 'mp4' | 'still'>;
+};
+
+const AnimatedStillPlate: React.FC<{ src: string; beatIndex: number; cameraHint: string }> = ({
+  src,
+  beatIndex,
+  cameraHint,
+}) => {
+  const frame = useCurrentFrame();
+  const { durationInFrames } = useVideoConfig();
+  const t = interpolate(frame, [0, Math.max(1, durationInFrames - 1)], [0, 1], {
+    extrapolateRight: 'clamp',
+  });
+  const isPullOut = beatIndex % 3 === 0 || cameraHint.includes('aerial');
+  const scale = isPullOut ? 1.12 - t * 0.08 : 1.04 + t * 0.09;
+  const panX = beatIndex % 2 === 0 ? -18 + t * 36 : 18 - t * 36;
+  const panY = cameraHint.includes('low_angle') ? 22 - t * 44 : -10 + t * 20;
+  return (
+    <Img
+      src={src}
+      style={{
+        width: '100%',
+        height: '100%',
+        objectFit: 'cover',
+        transform: `translate(${panX}px, ${panY}px) scale(${scale})`,
+        transformOrigin: '50% 46%',
+      }}
+    />
+  );
 };
 
 export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
@@ -25,14 +55,14 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
   captions,
   availableBeatVideos = {},
 }) => {
-  const {fps} = useVideoConfig();
+  const { fps } = useVideoConfig();
   const fonts = getFontStack(manifest.language);
   const surfaceTexture =
     manifest.art_direction?.render_2d?.surface_texture ??
     (manifest.use_felt_filter ? 'fabric' : 'none');
 
   return (
-    <AbsoluteFill style={{backgroundColor: manifest.palette.background}}>
+    <AbsoluteFill style={{ backgroundColor: manifest.palette.background }}>
       <SurfaceFilter
         texture={surfaceTexture}
         accentColor={manifest.art_direction?.palette.accent || manifest.palette.accent}
@@ -57,16 +87,17 @@ export const TrackB_PostOverlay: React.FC<TrackBPostProps> = ({
         return (
           <Sequence key={beat.index} from={from} durationInFrames={dur}>
             {is3d ? (
-              <AbsoluteFill style={{backgroundColor: palette.background}}>
+              <AbsoluteFill style={{ backgroundColor: palette.background }}>
                 {mediaMode === 'mp4' && beat.video_file ? (
                   <OffthreadVideo
                     src={staticFile(`episodes/${episodeId}/${beat.video_file}`)}
-                    style={{width: '100%', height: '100%', objectFit: 'cover'}}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
                 ) : mediaMode === 'still' ? (
-                  <Img
+                    <AnimatedStillPlate
                     src={staticFile(`episodes/${episodeId}/beats/beat_${padded}_still.png`)}
-                    style={{width: '100%', height: '100%', objectFit: 'cover'}}
+                    beatIndex={beat.index}
+                    cameraHint={beat.camera_hint || ''}
                   />
                 ) : (
                   <Beat2DStage
