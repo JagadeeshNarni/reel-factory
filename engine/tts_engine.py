@@ -90,14 +90,14 @@ def _synth_kokoro_onnx(
 
 # v5.1 Phrase-Level Dynamic Prosody Map (never synthesize one flat monotone block!)
 PHRASE_PROSODY: dict[str, dict[str, float]] = {
-    "hook_punch": {"pace": 1.14, "temperature": 1.02, "pause_after_s": 0.20},
-    "curious_question": {"pace": 1.06, "temperature": 0.96, "pause_after_s": 0.28},
-    "build_up": {"pace": 1.04, "temperature": 0.82, "pause_after_s": 0.16},
-    "suspense_slow": {"pace": 0.91, "temperature": 0.66, "pause_after_s": 0.42},
-    "shock_twist": {"pace": 1.13, "temperature": 1.08, "pause_after_s": 0.22},
-    "excited_action": {"pace": 1.15, "temperature": 1.02, "pause_after_s": 0.16},
+    "hook_punch": {"pace": 1.14, "temperature": 0.96, "pause_after_s": 0.20},
+    "curious_question": {"pace": 1.06, "temperature": 0.94, "pause_after_s": 0.28},
+    "build_up": {"pace": 1.04, "temperature": 0.80, "pause_after_s": 0.16},
+    "suspense_slow": {"pace": 0.91, "temperature": 0.65, "pause_after_s": 0.42},
+    "shock_twist": {"pace": 1.13, "temperature": 1.00, "pause_after_s": 0.22},
+    "excited_action": {"pace": 1.15, "temperature": 0.98, "pause_after_s": 0.16},
     "warm_close": {"pace": 1.02, "temperature": 0.78, "pause_after_s": 0.18},
-    "cta_punch": {"pace": 1.16, "temperature": 1.05, "pause_after_s": 0.12},
+    "cta_punch": {"pace": 1.16, "temperature": 0.98, "pause_after_s": 0.12},
 }
 
 
@@ -198,6 +198,8 @@ def _synth_sarvam(
     language: str,
     voices_cfg: dict[str, Any],
     emotion: str = "warm_storyteller",
+    pace_override: float | None = None,
+    temperature_override: float | None = None,
 ) -> None:
     backend_cfg = voices_cfg["backends"]["sarvam"]
     api_key = os.getenv(backend_cfg.get("env_key", "SARVAM_API_KEY"), "").strip()
@@ -214,8 +216,12 @@ def _synth_sarvam(
         "target_language_code": lang_cfg.get("sarvam_lang", "te-IN"),
         "speaker": voice,
         "model": active_model,
-        "pace": prosody["pace"],
-        "temperature": prosody["temperature"],
+        "pace": pace_override if pace_override is not None else prosody["pace"],
+        "temperature": max(0.01, min(1.0, float(
+            temperature_override
+            if temperature_override is not None
+            else prosody["temperature"]
+        ))),
         "enable_preprocessing": True,
     }
     # Only include pitch/loudness on models that support them (bulbul:v3 drops them)
@@ -445,10 +451,13 @@ def generate_audio(
     for beat_index, beat in enumerate(beats):
         beat_wav = ep_dir / f"tts_beat_{beat.index:02d}.wav"
         next_is_reveal = beat_index + 1 < len(beats) and beats[beat_index + 1].emotion == "dramatic_reveal"
-        beat_gap = 0.0 if backend == "edge_tts" and next_is_reveal else pause_sec
-        if backend == "edge_tts":
+        beat_gap = (
+            0.0
+            if backend in ("edge_tts", "sarvam") and next_is_reveal
+            else pause_sec
+        )
+        if backend in ("edge_tts", "sarvam"):
             parts: list[np.ndarray] = []
-            phrase_cfg = voices_cfg["backends"]["edge_tts"]["phrase_prosody"]
             phrases = split_into_expressive_phrases(beat.narration)
             first_text, first_style = phrases[0]
             # Apply beat-level emotion to declarative opening statements;
@@ -468,14 +477,38 @@ def generate_audio(
                     "warm_storyteller": "warm_storyteller",
                 }.get(beat.emotion, first_style))
             for index, (text, style) in enumerate(phrases):
-                settings = phrase_cfg[style]
                 next_is_twist = index + 1 < len(phrases) and phrases[index + 1][1] == "shock_twist"
-                pause_after = (float(voices_cfg["dramatic_pause_s"])
-                               if next_is_twist or (index == len(phrases) - 1 and next_is_reveal)
-                               else float(settings["pause_after_s"]))
                 phrase_wav = ep_dir / f"tts_beat_{beat.index:02d}_phrase_{index + 1:02d}.wav"
-                _synth_edge_tts(text, phrase_wav, voice, brief.language, voices_cfg,
-                                rate=settings["rate"], pitch=settings["pitch"])
+                if backend == "edge_tts":
+                    phrase_cfg = voices_cfg["backends"]["edge_tts"]["phrase_prosody"]
+                    settings = phrase_cfg[style]
+                    pause_after = (
+                        float(voices_cfg["dramatic_pause_s"])
+                        if next_is_twist or (index == len(phrases) - 1 and next_is_reveal)
+                        else float(settings["pause_after_s"])
+                    )
+                    _synth_edge_tts(
+                        text, phrase_wav, voice, brief.language, voices_cfg,
+                        rate=settings["rate"], pitch=settings["pitch"],
+                    )
+                    meta_prosody = {"rate": settings["rate"], "pitch": settings["pitch"]}
+                else:
+                    s_settings = PHRASE_PROSODY.get(style, PHRASE_PROSODY["build_up"])
+                    pause_after = (
+                        float(voices_cfg["dramatic_pause_s"])
+                        if next_is_twist or (index == len(phrases) - 1 and next_is_reveal)
+                        else float(s_settings["pause_after_s"])
+                    )
+                    _synth_sarvam(
+                        text, phrase_wav, voice, brief.language, voices_cfg,
+                        emotion=beat.emotion,
+                        pace_override=float(s_settings["pace"]),
+                        temperature_override=float(s_settings["temperature"]),
+                    )
+                    meta_prosody = {
+                        "pace": s_settings["pace"],
+                        "temperature": s_settings["temperature"],
+                    }
                 samples, sr = sf.read(str(phrase_wav), dtype="float32")
                 if samples.ndim > 1:
                     samples = samples.mean(axis=1)
@@ -485,10 +518,16 @@ def generate_audio(
                 start = cursor + sum(len(p) for p in parts) / sr
                 parts.append(samples)
                 parts.append(np.zeros(int(sr * pause_after), dtype="float32"))
-                phrase_meta.append({"beat": beat.index, "text": text, "style": style,
-                                    "backend": backend, "voice": voice, "rate": settings["rate"],
-                                    "pitch": settings["pitch"], "start_sec": round(start, 3),
-                                    "pause_after_s": pause_after})
+                phrase_meta.append({
+                    "beat": beat.index,
+                    "text": text,
+                    "style": style,
+                    "backend": backend,
+                    "voice": voice,
+                    **meta_prosody,
+                    "start_sec": round(start, 3),
+                    "pause_after_s": pause_after,
+                })
             data = np.concatenate(parts)
             sf.write(str(beat_wav), data, sr, subtype="PCM_16")
         else:
