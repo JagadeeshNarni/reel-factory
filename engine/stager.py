@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 
 from engine.art_director import derive_legacy_palette, generate_art_direction, load_art_direction
+from engine.ref_cutout import prepare_episode_reference_cutouts
 from engine.router import load_routing
 from engine.schema import EpisodeManifest
 from engine.script_gen import load_beats
@@ -21,6 +22,7 @@ from engine.utils import (
     probe_media_duration,
     resolve_blender,
     run_cmd,
+    validate_episode_id,
 )
 
 
@@ -137,12 +139,15 @@ def run_blender_scene(
 ) -> None:
     """Invoke headless Blender 5.3 scene_runner.py for 3D beats."""
     ep_dir = ensure_episode_workspace(episode_id)
+    prepare_episode_reference_cutouts(ep_dir)
     blender_exe = resolve_blender()
     runner = BLENDER_LIB_DIR / "scene_runner.py"
     cmd = [
         blender_exe,
         "--background",
         "--factory-startup",
+        "--python-exit-code",
+        "1",
         "--python",
         str(runner),
         "--",
@@ -165,8 +170,7 @@ def run_blender_scene(
 
 def sync_to_active_episode(episode_id: str) -> Path:
     """Sync one episode without touching other staged episodes."""
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", episode_id):
-        raise ValueError(f"Invalid episode ID: {episode_id!r}")
+    validate_episode_id(episode_id)
     ep_dir = ensure_episode_workspace(episode_id)
     destination = EPISODES_DIR / episode_id
     destination.mkdir(parents=True, exist_ok=True)

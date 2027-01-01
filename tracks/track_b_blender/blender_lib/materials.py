@@ -101,6 +101,7 @@ def make_weathered_stone(
     ao_distance: float = 1.25,
     ao_strength: float = 0.58,
     texture_keyword: str | None = "stone",
+    tint_strength: float = 0.45,
 ) -> bpy.types.Material:
     """Weathered stone / masonry with Poly Haven PBR textures (when cached), multi-scale noise,
     roughness variation, subtle bump, AND mandatory crevice Ambient Occlusion."""
@@ -125,7 +126,7 @@ def make_weathered_stone(
         tint = nt.nodes.new("ShaderNodeMix")
         tint.data_type = "RGBA"
         tint.blend_type = "MULTIPLY"
-        tint.inputs["Factor"].default_value = 0.45
+        tint.inputs["Factor"].default_value = tint_strength
         tint.inputs["B"].default_value = hex_to_rgba(color_a_hex)
         nt.links.new(tex_alb.outputs["Color"], tint.inputs["A"])
         _wire_crevice_ao(nt, bsdf, tint.outputs["Result"], ao_distance=ao_distance, ao_strength=ao_strength)
@@ -228,13 +229,15 @@ def make_plaster_wall(
     name: str = "PlasterWall",
     base_hex: str = "#DDD3BE",
     variation_seed: int = 0,
+    tint_strength: float = 0.45,
 ) -> bpy.types.Material:
     """Distinct weathered plaster/sandstone wall (uses plastered_wall, NOT floor cobblestone)."""
     c_a = _vary_hex(base_hex, variation_seed)
     c_b = _vary_hex(base_hex, variation_seed + 3)
     return make_weathered_stone(
         name, c_a, c_b, bump_strength=0.22, scale=8.5,
-        roughness_base=0.78, ao_distance=1.35, ao_strength=0.60, texture_keyword="plastered_wall",
+        roughness_base=0.78, ao_distance=1.2, ao_strength=0.60,
+        texture_keyword="plastered_wall", tint_strength=tint_strength,
     )
 
 

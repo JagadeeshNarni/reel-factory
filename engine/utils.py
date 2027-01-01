@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -31,6 +32,11 @@ def load_yaml(name: str) -> dict[str, Any]:
     path = CONFIG_DIR / name
     with path.open("r", encoding="utf-8") as fh:
         return yaml.safe_load(fh) or {}
+
+
+def validate_episode_id(episode_id: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", episode_id):
+        raise ValueError(f"Invalid episode ID: {episode_id!r}")
 
 
 def ensure_episode_workspace(episode_id: str) -> Path:

@@ -116,17 +116,53 @@ def setup_sky_and_atmosphere(
         nt.links.new(env_tex.outputs["Color"], bg.inputs["Color"])
         nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
     elif sun_elev_deg <= 16.0 and (fog_hex or amb_hex):
+        # Deep starry twilight / dusk indigo-to-horizon-amber sky (matches cinematic night storytelling)
         tex_coord = nt.nodes.new("ShaderNodeTexCoord")
         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
         ramp = nt.nodes.new("ShaderNodeValToRGB")
-        c_low = _hex_to_rgb01(fog_hex) if fog_hex else (0.14, 0.22, 0.34)
-        c_high = _hex_to_rgb01(amb_hex) if amb_hex else (0.06, 0.10, 0.20)
+        c_low = _hex_to_rgb01(fog_hex) if fog_hex else (0.36, 0.22, 0.16)
+        c_mid = _hex_to_rgb01(amb_hex) if amb_hex else (0.07, 0.11, 0.24)
+        c_top = (c_mid[0] * 0.45, c_mid[1] * 0.48, min(1.0, c_mid[2] * 0.62 + 0.04))
+        ramp.color_ramp.elements[0].position = 0.0
         ramp.color_ramp.elements[0].color = (*c_low, 1.0)
-        ramp.color_ramp.elements[1].color = (*c_high, 1.0)
-        bg.inputs["Strength"].default_value = max(0.90, strength * 4.2)
+        mid_el = ramp.color_ramp.elements.new(0.28)
+        mid_el.color = (*c_mid, 1.0)
+        ramp.color_ramp.elements[-1].position = 0.78
+        ramp.color_ramp.elements[-1].color = (*c_top, 1.0)
+
+        # Crisp subtle procedural starfield high above horizon
+        vor = nt.nodes.new("ShaderNodeTexVoronoi")
+        vor.inputs["Scale"].default_value = 260.0
+        star_ramp = nt.nodes.new("ShaderNodeValToRGB")
+        star_ramp.color_ramp.elements[0].position = 0.0
+        star_ramp.color_ramp.elements[0].color = (1.0, 0.96, 0.88, 1.0)
+        star_ramp.color_ramp.elements[1].position = 0.055
+        star_ramp.color_ramp.elements[1].color = (0.0, 0.0, 0.0, 1.0)
+        star_mask = nt.nodes.new("ShaderNodeValToRGB")
+        star_mask.color_ramp.elements[0].position = 0.18
+        star_mask.color_ramp.elements[0].color = (0.0, 0.0, 0.0, 1.0)
+        star_mask.color_ramp.elements[1].position = 0.45
+        star_mask.color_ramp.elements[1].color = (0.85, 0.85, 0.85, 1.0)
+        mul_star = nt.nodes.new("ShaderNodeMix")
+        mul_star.data_type = "RGBA"
+        mul_star.blend_type = "MULTIPLY"
+        mul_star.inputs["Factor"].default_value = 1.0
+        add_sky = nt.nodes.new("ShaderNodeMix")
+        add_sky.data_type = "RGBA"
+        add_sky.blend_type = "ADD"
+        add_sky.inputs["Factor"].default_value = 0.85
+
+        bg.inputs["Strength"].default_value = max(0.85, strength * 3.6)
         nt.links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
+        nt.links.new(tex_coord.outputs["Generated"], vor.inputs["Vector"])
         nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
-        nt.links.new(ramp.outputs["Color"], bg.inputs["Color"])
+        nt.links.new(sep.outputs["Z"], star_mask.inputs["Fac"])
+        nt.links.new(vor.outputs["Distance"], star_ramp.inputs["Fac"])
+        nt.links.new(star_ramp.outputs["Color"], mul_star.inputs["A"])
+        nt.links.new(star_mask.outputs["Color"], mul_star.inputs["B"])
+        nt.links.new(ramp.outputs["Color"], add_sky.inputs["A"])
+        nt.links.new(mul_star.outputs["Result"], add_sky.inputs["B"])
+        nt.links.new(add_sky.outputs["Result"], bg.inputs["Color"])
         nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
     else:
         try:
@@ -195,8 +231,8 @@ def _configure_cinematic_color_and_bloom(
             if rl and comp:
                 glare = nt.nodes.new("CompositorNodeGlare")
                 glare.glare_type = "FOG_GLOW"
-                glare.threshold = max(0.8, min(4.0, bloom_threshold))
-                glare.size = 7
+                glare.threshold = max(0.8, min(3.2, bloom_threshold * 0.78))
+                glare.size = 8
                 nt.links.new(rl.outputs["Image"], glare.inputs["Image"])
                 nt.links.new(glare.outputs["Image"], comp.inputs["Image"])
     except Exception:

@@ -18,6 +18,43 @@ def _box(bm: bmesh.types.BMesh, size: tuple[float, float, float], loc: tuple[flo
     )
 
 
+def _profile_box(bm: bmesh.types.BMesh, size: tuple[float, float, float],
+                 loc: tuple[float, float, float]) -> None:
+    x, y, z = loc
+    hx, hy, hz = (dimension / 2 for dimension in size)
+    verts = [bm.verts.new(point) for point in (
+        (x-hx, y-hy, z-hz), (x+hx, y-hy, z-hz), (x+hx, y+hy, z-hz), (x-hx, y+hy, z-hz),
+        (x-hx, y-hy, z+hz), (x+hx, y-hy, z+hz), (x+hx, y+hy, z+hz), (x-hx, y+hy, z+hz),
+    )]
+    for face in ((0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+                 (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)):
+        bm.faces.new([verts[index] for index in face])
+
+
+def _profile_relief(bm: bmesh.types.BMesh, center: tuple[float, float, float],
+                    radii: tuple[float, float, float]) -> None:
+    x, y, z = center
+    rx, ry, rz = radii
+    segments, steps = 8, 6
+    top = bm.verts.new((x, y, z + rz))
+    rings = []
+    for row in range(1, steps):
+        angle = math.pi * row / steps
+        rings.append([
+            bm.verts.new((x + rx * math.sin(angle) * math.cos(2 * math.pi * i / segments),
+                          y + ry * math.sin(angle) * math.sin(2 * math.pi * i / segments),
+                          z + rz * math.cos(angle)))
+            for i in range(segments)
+        ])
+    bottom = bm.verts.new((x, y, z - rz))
+    for i in range(segments):
+        j = (i + 1) % segments
+        bm.faces.new((top, rings[0][i], rings[0][j]))
+        for row in range(len(rings) - 1):
+            bm.faces.new((rings[row][i], rings[row + 1][i], rings[row + 1][j], rings[row][j]))
+        bm.faces.new((bottom, rings[-1][j], rings[-1][i]))
+
+
 def _add_bevel(obj: bpy.types.Object, width: float = 0.05, segments: int = 2) -> None:
     mod = obj.modifiers.new(name="Bevel", type="BEVEL")
     mod.width = width
@@ -34,15 +71,129 @@ def _make_60_30_10(palette: list[str] | None, art_direction: dict | None = None)
     return dom, sec, acc
 
 
+def _build_profiled_landmark(location, height, palette, prefix, art_direction, profile):
+    """Build an episode-specified architectural silhouette and facade."""
+    tiers = int(profile["tier_count"])
+    bays = int(profile["bays_per_tier"])
+    width_ratio = float(profile["width_height_ratio"])
+    depth_ratio = float(profile["depth_width_ratio"])
+    taper = float(profile["top_width_ratio"])
+    plinth = float(profile["plinth_height_ratio"])
+    portal = float(profile["portal_depth_ratio"])
+    overhang = float(profile["cornice_overhang_ratio"])
+    finials = int(profile["finial_count"])
+    relief_density = int(profile.get("relief_density", 0))
+    crown = profile["crown"]
+    if not (1 <= tiers <= 20 and 2 <= bays <= 30 and 0.15 <= width_ratio <= 1.5
+            and 0.15 <= depth_ratio <= 1.5 and 0.2 <= taper <= 1.0
+            and 0.02 <= plinth <= 0.3 and 0.05 <= portal <= 0.9
+            and 0.0 <= overhang <= 0.2 and 0 <= finials <= 30 and 0 <= relief_density <= 3
+            and crown in ("barrel", "dome", "flat")):
+        raise ValueError(f"Invalid reference architecture profile for {prefix}: {profile}")
+
+    dom, sec, acc = _make_60_30_10(palette, art_direction)
+    colors = (art_direction or {}).get("palette", {}).get("hero_structure_tones") or [dom, sec, acc]
+    if len(colors) < 3:
+        raise ValueError("Reference architecture requires at least three hero structure tones")
+    mats = [materials.make_plaster_wall(f"{prefix}_Profile_{i}", color, tint_strength=1.0) for i, color in enumerate(colors[:3])]
+    meshes = [bmesh.new() for _ in range(3)]
+    base_w, base_d = height * width_ratio, height * width_ratio * depth_ratio
+    zbase = height * plinth
+    _profile_box(meshes[1], (base_w * 1.05, base_d * 1.05, zbase), (0, 0, zbase / 2))
+    ground_h = height * 0.15
+    opening_w = base_w * 0.25
+    side_w = (base_w - opening_w) / 2
+    for sign in (-1, 1):
+        _profile_box(meshes[0], (side_w, base_d, ground_h), (sign * (opening_w + side_w) / 2, 0, zbase + ground_h / 2))
+    _profile_box(meshes[0], (opening_w, base_d * (1 - portal), ground_h),
+         (0, base_d * portal / 2, zbase + ground_h / 2))
+    _profile_box(meshes[1], (base_w * 1.04, base_d * 1.04, height * 0.025),
+         (0, 0, zbase + ground_h))
+
+    bottom = zbase + ground_h + height * 0.015
+    tier_h = (height * 0.91 - bottom) / tiers
+    for tier in range(tiers):
+        fraction = tier / max(1, tiers - 1)
+        w = base_w * (1 - fraction * (1 - taper))
+        d = base_d * (1 - fraction * (1 - taper))
+        z = bottom + tier * tier_h
+        _profile_box(meshes[0], (w, d, tier_h * 0.88), (0, 0, z + tier_h * 0.44))
+        for side in (-1, 1):
+            for bay in range(bays):
+                x = (-0.5 + (bay + 0.5) / bays) * w
+                bay_w = w / bays
+                _profile_box(meshes[1], (bay_w * 0.7, height * 0.012, tier_h * 0.58),
+                     (x, side * (d / 2 + height * 0.003), z + tier_h * 0.39))
+                _profile_box(meshes[0], (bay_w * 0.12, height * 0.018, tier_h * 0.7),
+                     (x - bay_w * 0.38, side * (d / 2 + height * 0.008), z + tier_h * 0.42))
+                _profile_box(meshes[0], (bay_w * 0.12, height * 0.018, tier_h * 0.7),
+                     (x + bay_w * 0.38, side * (d / 2 + height * 0.008), z + tier_h * 0.42))
+                _profile_box(meshes[0], (bay_w * 0.7, height * 0.018, tier_h * 0.07),
+                     (x, side * (d / 2 + height * 0.008), z + tier_h * 0.75))
+                if relief_density:
+                    for relief in range(relief_density):
+                        relief_x = x + (relief - (relief_density - 1) / 2) * bay_w * 0.2
+                        _profile_relief(
+                            meshes[2], (relief_x, side * (d / 2 + height * 0.015), z + tier_h * 0.42),
+                            (bay_w * 0.075, height * 0.009, tier_h * 0.18),
+                        )
+            if relief_density:
+                for bay in range(bays):
+                    y = (-0.5 + (bay + 0.5) / bays) * d
+                    bay_d = d / bays
+                    _profile_box(meshes[1], (height * 0.012, bay_d * 0.7, tier_h * 0.58),
+                         (side * (w / 2 + height * 0.003), y, z + tier_h * 0.39))
+                    for edge in (-1, 1):
+                        _profile_box(meshes[0], (height * 0.018, bay_d * 0.12, tier_h * 0.7),
+                             (side * (w / 2 + height * 0.008), y + edge * bay_d * 0.38, z + tier_h * 0.42))
+                    _profile_box(meshes[0], (height * 0.018, bay_d * 0.7, tier_h * 0.07),
+                         (side * (w / 2 + height * 0.008), y, z + tier_h * 0.75))
+                    _profile_relief(
+                        meshes[2], (side * (w / 2 + height * 0.015), y, z + tier_h * 0.42),
+                        (height * 0.009, bay_d * 0.075, tier_h * 0.18),
+                    )
+        _profile_box(meshes[1], (w * (1 + overhang), d * (1 + overhang), tier_h * 0.12),
+             (0, 0, z + tier_h * 0.94))
+
+    top_w, top_d = base_w * taper, base_d * taper
+    roof_z = height * 0.91
+    if crown in ("barrel", "dome"):
+        bmesh.ops.create_uvsphere(
+            meshes[1], u_segments=24, v_segments=12, radius=1,
+            matrix=Matrix.Translation((0, 0, roof_z)) @ Matrix.Diagonal(
+                (top_w / 2, top_d / 2 if crown == "dome" else top_d * 0.35, height * 0.045, 1)),
+        )
+    for i in range(finials):
+        x = ((i + 0.5) / finials - 0.5) * top_w * 0.88
+        bmesh.ops.create_cone(
+            meshes[2], cap_ends=True, cap_tris=False, segments=12,
+            radius1=height * 0.012, radius2=height * 0.003, depth=height * 0.065,
+            matrix=Matrix.Translation((x, 0, height * 0.9675)),
+        )
+    root = bpy.data.objects.new(prefix, None)
+    root.location = location
+    bpy.context.scene.collection.objects.link(root)
+    objects = [root]
+    for i, (bm, material) in enumerate(zip(meshes, mats)):
+        obj = safe_bpy.link_bmesh_object(f"{prefix}_Profile_{i}", bm, material=material, smooth=False)
+        _add_bevel(obj, width=height * 0.001, segments=2)
+        obj.parent = root
+        objects.append(obj)
+    return objects
+
+
 def build_parametric_landmark(
     location: tuple[float, float, float] = (0.0, 0.0, 0.0),
     target_height_m: float = 30.0,
     palette: list[str] | None = None,
     prefix: str = "HeroLandmark",
     art_direction: dict | None = None,
+    reference_profile: dict | None = None,
 ) -> list[bpy.types.Object]:
     """Cohesive 60-30-10 beveled monumental architecture (ZERO random bathroom tiles,
     real recessed archway with steps & warm interior bounce light)."""
+    if reference_profile:
+        return _build_profiled_landmark(location, target_height_m, palette, prefix, art_direction, reference_profile)
     s = target_height_m / 30.0
     dom_60, sec_30, acc_10 = _make_60_30_10(palette, art_direction)
 
@@ -321,13 +472,25 @@ def build_background_dressing(
             _box(bm, (bw, bd, bh), (bx, by, bh * 0.5))
     else:
         mat_bg = materials.make_plaster_wall(f"{prefix}_BG", materials._vary_hex(dom_60, 2), variation_seed=2)
-        # Secondary plaza buildings flanking midground/background + low perimeter wall
+        mat_roof = materials.make_terracotta_roof(f"{prefix}_Roof", "#8C4832", variation_seed=1)
+        bm_roof = bmesh.new()
+        # Secondary plaza buildings with sloped terracotta roofs (no flat grey boxes)
         for bx, by, bw, bd, bh in [
             (-26, 8, 11, 9, 7.2), (-29, 22, 14, 11, 8.8), (27, 10, 12, 10, 7.6), (30, 24, 13, 12, 9.2),
             (-16, 36, 15, 11, 8.4), (16, 38, 16, 12, 9.6),
         ]:
             _box(bm, (bw, bd, bh), (bx, by, bh * 0.5))
-            _box(bm, (bw + 0.8, bd + 0.8, 0.5), (bx, by, bh + 0.25))
+            # Pitched terracotta gable cap
+            bmesh.ops.create_cone(
+                bm_roof, cap_ends=True, segments=4,
+                radius1=max(bw, bd) * 0.68, radius2=0.4, depth=2.6,
+                matrix=Matrix.Translation((bx, by, bh + 1.3)) @ Matrix.Rotation(math.radians(45.0), 4, "Z"),
+            )
+        r_obj = safe_bpy.link_bmesh_object(f"{prefix}_Roofs", bm_roof, material=mat_roof, smooth=False)
+        _add_bevel(r_obj, width=0.05, segments=1)
+        o = safe_bpy.link_bmesh_object(f"{prefix}_Skyline", bm, material=mat_bg, smooth=False)
+        _add_bevel(o, width=0.06, segments=1)
+        return [o, r_obj]
     o = safe_bpy.link_bmesh_object(f"{prefix}_Skyline", bm, material=mat_bg, smooth=False)
     _add_bevel(o, width=0.06, segments=1)
     return [o]

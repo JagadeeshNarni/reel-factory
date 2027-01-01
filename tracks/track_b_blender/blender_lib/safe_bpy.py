@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Iterable
 
 import bmesh
 import bpy
+
+
+def load_proxy_spec(episode_dir: Path, prop_name: str | None) -> dict:
+    if not prop_name:
+        return {}
+    if Path(prop_name).name != prop_name or prop_name in (".", ".."):
+        raise ValueError(f"Invalid prop name: {prop_name}")
+    path = episode_dir / "assets" / f"{prop_name}_proxy_spec.json"
+    if not path.is_file():
+        return {}
+    value = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(value, dict):
+        raise ValueError(f"Invalid proxy specification: {path}")
+    return value
 
 
 def get_eevee_engine_name() -> str:
@@ -142,7 +157,7 @@ def load_hero_prop(
     episode_dir: Path,
     repo_root: Path,
 ) -> list[bpy.types.Object] | None:
-    """Optionally import .glb/.fbx from workspace/<id>/assets/ or assets/3d/hero_props/.
+    """Optionally import .glb/.fbx from episode-specific or common hero-prop folders.
     Returns None cleanly when assets/ is empty so caller builds procedural fallback.
     """
     if not prop_name:

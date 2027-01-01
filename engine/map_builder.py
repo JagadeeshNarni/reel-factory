@@ -37,12 +37,31 @@ def geocode_place(place_name: str) -> tuple[float, float]:
 
 
 def _latlon_to_local_m(lat: float, lon: float, center_lat: float, center_lon: float) -> tuple[float, float]:
-    """Project lat/lon to local tangent-plane meters (x=East, y=North) around center."""
-    m_per_deg_lat = 111_320.0
-    m_per_deg_lon = 111_320.0 * math.cos(math.radians(center_lat))
-    x = (lon - center_lon) * m_per_deg_lon
-    y = (lat - center_lat) * m_per_deg_lat
-    return round(x, 2), round(y, 2)
+    """Project EPSG:3857 offsets into local ground meters at the center latitude."""
+    x, y = latlon_to_mercator(lat, lon)
+    cx, cy = latlon_to_mercator(center_lat, center_lon)
+    scale = math.cos(math.radians(center_lat))
+    return (x - cx) * scale, (y - cy) * scale
+
+
+def _tile_mercator_bounds(x0: int, y0: int, cols: int, rows: int, zoom: int) -> dict[str, float]:
+    """Return bounds of the actual stitched tile grid, in EPSG:3857 meters."""
+    n = 2 ** zoom
+    if cols <= 0 or rows <= 0 or x0 < 0 or y0 < 0 or x0 + cols > n or y0 + rows > n:
+        raise ValueError("Satellite tile grid crosses the Web Mercator world boundary")
+    world = 2 * math.pi * EARTH_RADIUS_M
+    return {
+        "min_x": (x0 / n - .5) * world,
+        "max_x": ((x0 + cols) / n - .5) * world,
+        "min_y": (.5 - (y0 + rows) / n) * world,
+        "max_y": (.5 - y0 / n) * world,
+    }
+
+
+def _normalized_mercator_point(lat: float, lon: float, bounds: dict[str, float]) -> tuple[float, float]:
+    x, y = latlon_to_mercator(lat, lon)
+    return ((x - bounds["min_x"]) / (bounds["max_x"] - bounds["min_x"]),
+            (y - bounds["min_y"]) / (bounds["max_y"] - bounds["min_y"]))
 
 
 def fetch_osm_layout(
@@ -94,11 +113,18 @@ def fetch_osm_layout(
     if raw_data is None:
         raise RuntimeError(f"All Overpass mirrors failed: {last_err}")
 
+    fetch_ground_ortho(episode_id, place_name, lat=lat, lon=lon, radius_m=radius_m)
+    ortho_meta = json.loads((maps_dir / "ground_ortho_meta.json").read_text(encoding="utf-8"))
+    bounds = ortho_meta["mercator_bounds"]
     nodes: dict[int, tuple[float, float]] = {}
+    node_uvs: dict[int, tuple[float, float]] = {}
     for el in raw_data.get("elements", []):
         if el.get("type") == "node":
             nodes[int(el["id"])] = _latlon_to_local_m(
                 float(el["lat"]), float(el["lon"]), lat, lon
+            )
+            node_uvs[int(el["id"])] = _normalized_mercator_point(
+                float(el["lat"]), float(el["lon"]), bounds
             )
 
     buildings: list[dict[str, Any]] = []
@@ -111,6 +137,7 @@ def fetch_osm_layout(
             continue
         tags = el.get("tags") or {}
         pts = [nodes[nid] for nid in el.get("nodes", []) if nid in nodes]
+        uvs = [node_uvs[nid] for nid in el.get("nodes", []) if nid in node_uvs]
         if len(pts) < 2:
             continue
 
@@ -126,7 +153,8 @@ def fetch_osm_layout(
                     "kind": tags.get("building", "yes"),
                     "name": tags.get("name", ""),
                     "levels": levels,
-                    "points": pts[:32],
+                    "points": pts,
+                    "normalized_points": uvs,
                 }
             )
         elif "highway" in tags:
@@ -136,6 +164,7 @@ def fetch_osm_layout(
                     "kind": tags.get("highway", "residential"),
                     "name": tags.get("name", ""),
                     "points": pts,
+                    "normalized_points": uvs,
                 }
             )
         elif tags.get("natural") == "water" or "waterway" in tags:
@@ -144,15 +173,17 @@ def fetch_osm_layout(
                     "id": el["id"],
                     "name": tags.get("name", ""),
                     "points": pts,
+                    "normalized_points": uvs,
                 }
             )
         elif tags.get("leisure") == "park":
-            parks.append({"id": el["id"], "points": pts})
+            parks.append({"id": el["id"], "points": pts, "normalized_points": uvs})
 
     layout = {
         "place_name": place_name,
         "center": {"lat": lat, "lon": lon},
         "radius_m": radius_m,
+        "mercator_bounds": bounds,
         "stats": {
             "buildings": len(buildings),
             "roads": len(roads),
@@ -171,8 +202,6 @@ def fetch_osm_layout(
         f"[map_builder] Saved OSM 3D layout -> {out_path} "
         f"(buildings={len(buildings)}, roads={len(roads)}, water={len(water_bodies)})"
     )
-    # Also fetch matching top-down satellite/imagery ortho map for Blender ground draping
-    fetch_ground_ortho(episode_id, place_name, lat=lat, lon=lon, radius_m=radius_m)
     return out_path
 
 
@@ -207,6 +236,7 @@ def fetch_ground_ortho(
     y1 = y0 + half_tiles * 2 - 1
     cols = x1 - x0 + 1
     rows = y1 - y0 + 1
+    bounds = _tile_mercator_bounds(x0, y0, cols, rows, zoom)
 
     canvas = Image.new("RGB", (cols * 256, rows * 256), (92, 84, 72))
     headers = {"User-Agent": USER_AGENT}
@@ -227,16 +257,12 @@ def fetch_ground_ortho(
     out_png = maps_dir / "ground_ortho.png"
     canvas.save(out_png)
 
-    # Exact meters per tile at this latitude & zoom
-    earth_circ_m = 40_075_016.686
-    m_per_tile = (earth_circ_m * math.cos(math.radians(lat))) / (2.0 ** zoom)
-    width_m = cols * m_per_tile
-    height_m = rows * m_per_tile
-    # Offset of image center relative to (lat, lon) in local meters
-    img_cx_tile = (x0 + x1 + 1) * 0.5
-    img_cy_tile = (y0 + y1 + 1) * 0.5
-    offset_x_m = (img_cx_tile - cx) * m_per_tile
-    offset_y_m = (cy - img_cy_tile) * m_per_tile
+    scale = math.cos(math.radians(lat))
+    center_x, center_y = latlon_to_mercator(lat, lon)
+    width_m = (bounds["max_x"] - bounds["min_x"]) * scale
+    height_m = (bounds["max_y"] - bounds["min_y"]) * scale
+    offset_x_m = ((bounds["min_x"] + bounds["max_x"]) / 2 - center_x) * scale
+    offset_y_m = ((bounds["min_y"] + bounds["max_y"]) / 2 - center_y) * scale
 
     meta = {
         "place_name": place_name,
@@ -244,10 +270,11 @@ def fetch_ground_ortho(
         "zoom": zoom,
         "tiles_fetched": fetched,
         "image_size_px": [canvas.width, canvas.height],
-        "width_m": round(width_m, 2),
-        "height_m": round(height_m, 2),
-        "offset_x_m": round(offset_x_m, 2),
-        "offset_y_m": round(offset_y_m, 2),
+        "mercator_bounds": bounds,
+        "width_m": width_m,
+        "height_m": height_m,
+        "offset_x_m": offset_x_m,
+        "offset_y_m": offset_y_m,
     }
     (maps_dir / "ground_ortho_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     print(f"[map_builder] Saved top-down ortho imagery ({canvas.width}x{canvas.height}, {width_m:.0f}m x {height_m:.0f}m) -> {out_png}")

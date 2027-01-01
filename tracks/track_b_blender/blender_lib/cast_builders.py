@@ -47,6 +47,23 @@ def _add_part(
         bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
 
 
+def _loft_cloth(bm: bmesh.types.BMesh, rings: list[tuple[float, float, float]],
+                segments: int = 24, folds: float = 0.0) -> None:
+    rows = []
+    for z, rx, ry in rings:
+        rows.append([
+            bm.verts.new((rx * math.cos(angle) * (1 + folds * math.cos(8 * angle)),
+                          ry * math.sin(angle) * (1 + folds * math.cos(8 * angle)), z))
+            for angle in (2 * math.pi * index / segments for index in range(segments))
+        ])
+    for lower, upper in zip(rows, rows[1:]):
+        for i in range(segments):
+            j = (i + 1) % segments
+            bm.faces.new((lower[i], lower[j], upper[j], upper[i]))
+    bm.faces.new(tuple(reversed(rows[0])))
+    bm.faces.new(tuple(rows[-1]))
+
+
 def build_human_figure(
     name: str,
     role: str = "character",
@@ -79,12 +96,14 @@ def build_human_figure(
 
     skin_mat = safe_bpy.make_material(f"{name}_Skin", safe_bpy.hex_to_rgba(skin_hex), metallic=0.0, roughness=0.58)
     hair_mat = safe_bpy.make_material(f"{name}_Hair", safe_bpy.hex_to_rgba(hair_hex), metallic=0.02, roughness=0.72)
+    eye_mat = safe_bpy.make_material(f"{name}_Eyes", safe_bpy.hex_to_rgba("#E6DDD1"), metallic=0.0, roughness=0.6)
     cloth_a = materials.make_fabric(f"{name}_ClothA", primary_hex, silk=False)
     cloth_b = materials.make_fabric(f"{name}_ClothB", secondary_hex, silk=False)
     shoe_mat = safe_bpy.make_material(f"{name}_Shoes", safe_bpy.hex_to_rgba("#1E1A18"), metallic=0.05, roughness=0.68)
     accent_mat = materials.make_brushed_metal(f"{name}_Accent", accent_hex, roughness=0.35)
 
-    bm_skin, bm_hair, bm_a, bm_b, bm_shoe, bm_acc = (bmesh.new() for _ in range(6))
+    bm_skin, bm_hair, bm_a, bm_b, bm_shoe, bm_acc, bm_eye = (bmesh.new() for _ in range(7))
+    articulated_parts = []
 
     # Head, neck & hair (slight natural head turn per variant_seed)
     head_turn = (-10.0 if variant_seed % 2 == 0 else 12.0)
@@ -92,46 +111,69 @@ def build_human_figure(
     _add_part(bm_skin, "cyl", (0.0, 0.0, 1.40 * s), (0.095 * s, 0.095 * s, 0.14 * s))
     _add_part(bm_skin, "sphere", (0.0, 0.0, head_z), (0.205 * s, 0.215 * s, 0.245 * s), (0, 0, head_turn))
     _add_part(bm_hair, "sphere", (0.0, -0.02 * s, head_z + 0.045 * s), (0.22 * s, 0.225 * s, 0.195 * s), (0, 0, head_turn))
+    for side in (-1, 1):
+        _add_part(bm_skin, "sphere", (side * 0.101 * s, 0, head_z), (0.034 * s, 0.045 * s, 0.065 * s))
+        _add_part(bm_eye, "sphere", (side * 0.041 * s, 0.098 * s, head_z + 0.012 * s), (0.037 * s, 0.018 * s, 0.021 * s))
+        _add_part(bm_hair, "sphere", (side * 0.041 * s, 0.108 * s, head_z + 0.012 * s), (0.012 * s, 0.01 * s, 0.014 * s))
+    _add_part(bm_skin, "sphere", (0, 0.108 * s, head_z - 0.018 * s), (0.029 * s, 0.036 * s, 0.050 * s))
+    _add_part(bm_hair, "sphere", (0, 0.101 * s, head_z - 0.066 * s), (0.046 * s, 0.008 * s, 0.008 * s))
+    if headgear_type == "crown":
+        _add_part(bm_acc, "cyl", (0, 0, head_z + 0.125 * s), (0.20 * s, 0.20 * s, 0.06 * s))
+        for side in (-1, 0, 1):
+            _add_part(bm_acc, "sphere", (side * 0.06 * s, 0.0, head_z + 0.17 * s), (0.035 * s, 0.035 * s, 0.08 * s))
+    elif headgear_type == "turban":
+        _add_part(bm_a, "sphere", (0, 0, head_z + 0.105 * s), (0.235 * s, 0.235 * s, 0.15 * s))
 
     # Tapered chest/torso + waist/belt + pelvis (connected core)
-    _add_part(bm_a, "cyl", (0.0, 0.0, 1.15 * s), (0.37 * s, 0.22 * s, 0.34 * s))  # upper chest/jacket
-    _add_part(bm_a, "cyl", (0.0, 0.0, 0.94 * s), (0.31 * s, 0.20 * s, 0.22 * s))  # waist
+    _loft_cloth(bm_a, [(z * s, x * s, y * s) for z, x, y in (
+        (0.84, 0.15, 0.10), (0.98, 0.14, 0.10), (1.14, 0.17, 0.11),
+        (1.27, 0.19, 0.105), (1.34, 0.12, 0.075),
+    )])
     _add_part(bm_acc, "cyl", (0.0, 0.0, 0.86 * s), (0.32 * s, 0.21 * s, 0.05 * s))  # belt
     _add_part(bm_b, "sphere", (0.0, 0.0, 0.81 * s), (0.32 * s, 0.22 * s, 0.16 * s))  # pelvis
+    if "robe" in silhouette_style.lower() or "drape" in silhouette_style.lower():
+        _loft_cloth(bm_b, [(z * s, x * s, y * s) for z, x, y in (
+            (0.08, 0.26, 0.17), (0.36, 0.22, 0.15), (0.64, 0.18, 0.12), (0.84, 0.15, 0.10),
+        )], folds=0.045)
+        _add_part(bm_b, "sphere", (0, 0.095 * s, 1.08 * s), (0.24 * s, 0.045 * s, 0.46 * s), (0, 18, 0))
 
     # Connected Shoulders -> Upper Arms -> Elbows -> Bent Forearms -> Hands (ZERO gaps!)
     for idx, sx in enumerate((-1, 1)):
+        arm_cloth, arm_skin = bmesh.new(), bmesh.new()
         # Asymmetric natural stance (slight swing)
         fwd_swing = 14.0 if (idx == 0 and variant_seed % 2 == 0) else -6.0
         sh_x, sh_y, sh_z = sx * 0.185 * s, 0.0, 1.29 * s
-        _add_part(bm_a, "sphere", (sh_x, sh_y, sh_z), (0.125 * s, 0.12 * s, 0.12 * s))  # shoulder cap overlaps torso
+        _add_part(arm_cloth, "sphere", (sh_x, sh_y, sh_z), (0.125 * s, 0.12 * s, 0.12 * s))
 
         # Upper arm descending from shoulder
         ua_x, ua_y, ua_z = sx * 0.205 * s, (0.02 if fwd_swing > 0 else -0.01) * s, 1.14 * s
-        _add_part(bm_a, "cyl", (ua_x, ua_y, ua_z), (0.095 * s, 0.095 * s, 0.29 * s), (fwd_swing, sx * -7.0, 0.0))
+        _add_part(arm_cloth, "cyl", (ua_x, ua_y, ua_z), (0.095 * s, 0.095 * s, 0.29 * s), (fwd_swing, sx * -7.0, 0.0))
 
         # Elbow joint sphere
         el_x, el_y, el_z = sx * 0.215 * s, (0.04 if fwd_swing > 0 else -0.02) * s, 1.00 * s
-        _add_part(bm_a, "sphere", (el_x, el_y, el_z), (0.088 * s, 0.088 * s, 0.088 * s))
+        _add_part(arm_cloth, "sphere", (el_x, el_y, el_z), (0.088 * s, 0.088 * s, 0.088 * s))
 
         # Forearm slightly bent forward
         fa_x, fa_y, fa_z = sx * 0.205 * s, (0.09 if fwd_swing > 0 else 0.03) * s, 0.87 * s
-        _add_part(bm_skin, "cyl", (fa_x, fa_y, fa_z), (0.072 * s, 0.072 * s, 0.26 * s), (22.0, sx * 5.0, 0.0))
+        _add_part(arm_skin, "cyl", (fa_x, fa_y, fa_z), (0.072 * s, 0.072 * s, 0.26 * s), (22.0, sx * 5.0, 0.0))
 
         # Hand sphere
-        _add_part(bm_skin, "sphere", (sx * 0.195 * s, (0.13 if fwd_swing > 0 else 0.07) * s, 0.75 * s), (0.068 * s, 0.085 * s, 0.09 * s))
+        _add_part(arm_skin, "sphere", (sx * 0.195 * s, (0.13 if fwd_swing > 0 else 0.07) * s, 0.75 * s), (0.068 * s, 0.085 * s, 0.09 * s))
+        articulated_parts.append((f"Arm_{idx}", (sh_x, sh_y, sh_z), [(arm_cloth, cloth_a), (arm_skin, skin_mat)]))
 
     # Connected Hips -> Thighs -> Knees -> Shins -> Shoes grounded at Z=0
     stride_y = (0.06, -0.05) if variant_seed % 2 == 0 else (-0.04, 0.05)
     for idx, sx in enumerate((-1, 1)):
+        leg_cloth, leg_shoe = bmesh.new(), bmesh.new()
         hip_x, hip_z = sx * 0.095 * s, 0.78 * s
         sy = stride_y[idx] * s
-        _add_part(bm_b, "sphere", (hip_x, 0.0, hip_z), (0.13 * s, 0.13 * s, 0.12 * s))
-        _add_part(bm_b, "cyl", (hip_x, sy * 0.45, 0.59 * s), (0.125 * s, 0.125 * s, 0.38 * s), (-sy * 120.0, 0.0, 0.0))
-        _add_part(bm_b, "sphere", (hip_x, sy * 0.75, 0.41 * s), (0.108 * s, 0.108 * s, 0.10 * s))
-        _add_part(bm_b, "cyl", (hip_x, sy * 0.90, 0.22 * s), (0.098 * s, 0.098 * s, 0.36 * s))
+        _add_part(leg_cloth, "sphere", (hip_x, 0.0, hip_z), (0.13 * s, 0.13 * s, 0.12 * s))
+        _add_part(leg_cloth, "cyl", (hip_x, sy * 0.45, 0.59 * s), (0.125 * s, 0.125 * s, 0.38 * s), (-sy * 120.0, 0.0, 0.0))
+        _add_part(leg_cloth, "sphere", (hip_x, sy * 0.75, 0.41 * s), (0.108 * s, 0.108 * s, 0.10 * s))
+        _add_part(leg_cloth, "cyl", (hip_x, sy * 0.90, 0.22 * s), (0.098 * s, 0.098 * s, 0.36 * s))
         # Shoe resting squarely at Z=0
-        _add_part(bm_shoe, "box", (hip_x, sy * 0.95 + 0.045 * s, 0.045 * s), (0.10 * s, 0.22 * s, 0.09 * s))
+        _add_part(leg_shoe, "sphere", (hip_x, sy * 0.95 + 0.045 * s, 0.045 * s), (0.10 * s, 0.22 * s, 0.09 * s))
+        articulated_parts.append((f"Leg_{idx}", (hip_x, 0.0, hip_z), [(leg_cloth, cloth_b), (leg_shoe, shoe_mat)]))
 
     root = bpy.data.objects.new(name, None)
     root.location = location
@@ -146,6 +188,7 @@ def build_human_figure(
         ("ClothB", bm_b, cloth_b),
         ("Shoes", bm_shoe, shoe_mat),
         ("Accent", bm_acc, accent_mat),
+        ("Eyes", bm_eye, eye_mat),
     ):
         if len(bm.verts) > 0:
             obj = safe_bpy.link_bmesh_object(f"{name}_{suffix}", bm, material=mat, smooth=True)
@@ -153,6 +196,20 @@ def build_human_figure(
             objs.append(obj)
         else:
             bm.free()
+    for label, pivot_location, parts in articulated_parts:
+        pivot = bpy.data.objects.new(f"{name}_{label}Pivot", None)
+        pivot.parent = root
+        pivot.location = pivot_location
+        bpy.context.scene.collection.objects.link(pivot)
+        objs.append(pivot)
+        for i, (bm, material) in enumerate(parts):
+            for vert in bm.verts:
+                vert.co.x -= pivot_location[0]
+                vert.co.y -= pivot_location[1]
+                vert.co.z -= pivot_location[2]
+            obj = safe_bpy.link_bmesh_object(f"{name}_{label}_{i}", bm, material=material, smooth=True)
+            obj.parent = pivot
+            objs.append(obj)
     return objs
 
 

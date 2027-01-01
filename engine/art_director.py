@@ -190,16 +190,39 @@ def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]
         from engine.schema import RefsManifest
 
         manifest = RefsManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
-        image_paths = [Path(ref.local_path) for ref in manifest.refs]
-        missing = [str(path) for path in image_paths if not path.is_file()]
+        images = []
+        requested_images = set()
+        matched_images = set()
+        for ref in manifest.refs:
+            path = Path(ref.local_path)
+            spec_path = ep_dir / "assets" / f"{ref.prop_name}_proxy_spec.json"
+            spec = json.loads(spec_path.read_text(encoding="utf-8")) if spec_path.is_file() else {}
+            selected = spec.get("reference_image")
+            if selected:
+                requested_images.add((ref.prop_name, selected))
+            if selected and path.name != selected:
+                continue
+            if selected:
+                matched_images.add((ref.prop_name, selected))
+            crop = spec.get("reference_crop")
+            if crop is not None and (
+                not isinstance(crop, list) or len(crop) != 4
+                or not all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in crop)
+                or crop[0] >= crop[2] or crop[1] >= crop[3]
+            ):
+                raise ValueError(f"Invalid normalized reference crop in {spec_path}")
+            images.append((path, crop))
+        if requested_images - matched_images:
+            raise FileNotFoundError(f"Selected reference images not found in {manifest_path}: {requested_images - matched_images}")
+        missing = [str(path) for path, _ in images if not path.is_file()]
         if missing:
             raise FileNotFoundError(f"Reference images listed in {manifest_path} are missing: {missing}")
     else:
-        image_paths = sorted(
+        images = [(p, None) for p in sorted(
             p for p in refs_dir.iterdir()
             if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
-        ) if refs_dir.is_dir() else []
-    if not image_paths:
+        )] if refs_dir.is_dir() else []
+    if not images:
         return []
 
     try:
@@ -208,13 +231,32 @@ def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]
         return []
 
     counts: dict[tuple[int, int, int], int] = {}
-    for img_path in image_paths[:8]:
+    accent_bins: dict[int, list[tuple[int, int, int]]] = {}
+    for img_path, crop in images[:8]:
         try:
             with Image.open(img_path) as im:
-                rgb = im.convert("RGB").resize((120, 120))
-                # Exclude sky/cloud band (top 25% of frame) so buildings never inherit pale sky blues/whites
-                rgb = rgb.crop((0, 30, 120, 120))
-                quant = rgb.quantize(colors=max_colors, method=Image.Quantize.MEDIANCUT)
+                rgb = im.convert("RGB")
+                if crop:
+                    rgb = rgb.crop((round(crop[0] * rgb.width), round(crop[1] * rgb.height),
+                                    round(crop[2] * rgb.width), round(crop[3] * rgb.height)))
+                else:
+                    rgb = rgb.crop((0, round(rgb.height * 0.25), rgb.width, rgb.height))
+                rgb = rgb.resize((120, 120))
+                selected_pixels = []
+                for r, g, b in rgb.getdata():
+                    h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+                    if v < 0.08 or (v > 0.86 and s < 0.22):
+                        continue
+                    if 0.52 <= h <= 0.68 and s < 0.35 and v > 0.65:
+                        continue
+                    selected_pixels.append((r, g, b))
+                    if s >= 0.35 and 0.22 <= v <= 0.85:
+                        accent_bins.setdefault(int(h * 24) % 24, []).append((r, g, b))
+                if not selected_pixels:
+                    continue
+                selected = Image.new("RGB", (len(selected_pixels), 1))
+                selected.putdata(selected_pixels)
+                quant = selected.quantize(colors=max_colors, method=Image.Quantize.MEDIANCUT)
                 pal = quant.getpalette() or []
                 for weight, idx in quant.getcolors(maxcolors=256) or []:
                     base = idx * 3
@@ -228,8 +270,8 @@ def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]
                             continue
                         c = (r, g, b)
                         counts[c] = counts.get(c, 0) + weight
-        except Exception:
-            continue
+        except OSError as exc:
+            raise OSError(f"Cannot read reference image {img_path}") from exc
 
     if not counts:
         return []
@@ -246,6 +288,21 @@ def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]
             picked.append(hx)
         if len(picked) >= max_colors:
             break
+    if len(picked) >= 2 and max_colors >= 3:
+        primary_hue = colorsys.rgb_to_hsv(*(v / 255 for v in _hex_to_rgb(picked[0])))[0]
+        min_pixels = max(4, round(sum(counts.values()) * 0.001))
+        candidates = [
+            pixels for hue, pixels in accent_bins.items()
+            if len(pixels) >= min_pixels
+            and min(abs((hue + 0.5) / 24 - primary_hue), 1 - abs((hue + 0.5) / 24 - primary_hue)) >= 0.18
+        ]
+        if candidates:
+            pixels = max(candidates, key=len)
+            color = tuple(round(sum(pixel[channel] for pixel in pixels) / len(pixels)) for channel in range(3))
+            if all(sum(abs(a - b) for a, b in zip(color, _hex_to_rgb(prev))) > 42 for prev in picked):
+                if len(picked) == max_colors:
+                    picked.pop()
+                picked.append(_rgb_to_hex(color))
     return picked
 
 
@@ -553,9 +610,20 @@ def generate_art_direction(
 
         source = "user_directed" if style_hint else ("extracted_from_refs" if extracted else "topic_generated")
 
-        primary = extracted[0] if len(extracted) >= 1 else derived["primary"]
-        secondary = extracted[1] if len(extracted) >= 2 else derived["secondary"]
-        accent = extracted[2] if len(extracted) >= 3 else derived["accent"]
+        def _reference_base(color: str) -> str:
+            h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in _hex_to_rgb(color)))
+            limit = float((guardrails.get("reference_architecture") or {}).get("max_base_value", 0.55))
+            return _hsv_to_hex(h, s, min(v, limit))
+
+        primary = _reference_base(extracted[0]) if len(extracted) >= 1 else derived["primary"]
+        secondary = _reference_base(extracted[1]) if len(extracted) >= 2 else derived["secondary"]
+        def _accent_score(color: str) -> float:
+            hue, saturation, _ = colorsys.rgb_to_hsv(*(v / 255 for v in _hex_to_rgb(color)))
+            base_hue = colorsys.rgb_to_hsv(*(v / 255 for v in _hex_to_rgb(primary)))[0]
+            distance = abs(hue - base_hue)
+            return saturation * min(distance, 1 - distance)
+
+        accent = max(extracted[2:], key=_accent_score) if len(extracted) >= 3 else derived["accent"]
         env_tones = extracted[:5] if len(extracted) >= 4 else derived["env_tones"]
         building_pal = extracted[:6] if len(extracted) >= 4 else derived["building_palette"]
 
@@ -579,9 +647,9 @@ def generate_art_direction(
                 primary=primary,
                 secondary=secondary,
                 accent=accent,
-                dominant_60=derived["dominant_60"],
-                secondary_30=derived["secondary_30"],
-                accent_10=derived["accent_10"],
+                dominant_60=primary,
+                secondary_30=secondary,
+                accent_10=accent,
                 background_dark=derived["bg_dark"],
                 background_light=derived["bg_light"],
                 environment_tones=env_tones,
@@ -622,7 +690,10 @@ def generate_art_direction(
                 fog_start_m=28.0 if derived["is_night"] else 40.0,
                 fog_color_hex=derived["fog_hex"],
                 agx_look=derived["agx_look"],
-                exposure=max(exp_min, min(exp_max, derived["exp"])),
+                exposure=max(exp_min, min(exp_max, (
+                    float((guardrails.get("reference_architecture") or {}).get("daylight_exposure", -0.35))
+                    if extracted and not derived["is_night"] else derived["exp"]
+                ))),
                 vignette_strength=0.26 if derived["is_night"] else 0.16,
                 bloom_threshold=derived["bloom"],
                 camera_lens_mm=35.0,
@@ -657,6 +728,8 @@ def generate_art_direction(
         (guardrails.get("visibility") or {}).get("min_figure_ground_luminance_delta", 0.25)
     )
     pal_sep, fg_delta = enforce_figure_ground_separation(spec.palette, min_delta=min_fg_delta)
+    if spec.source == "extracted_from_refs":
+        pal_sep = pal_sep.model_copy(update={"hero_structure_tones": spec.palette.hero_structure_tones})
     typo, typo_report = enforce_wcag_typography(spec.typography, min_ratio=min_sub_c, max_opacity=max_op)
     map_style, map_ratio = enforce_wcag_map_labels(spec.map_style, min_ratio=min_map_c)
     spec = spec.model_copy(update={"palette": pal_sep, "typography": typo, "map_style": map_style})

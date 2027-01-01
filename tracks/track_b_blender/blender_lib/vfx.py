@@ -123,6 +123,46 @@ def _build_twisted_flame_mesh(
     return safe_bpy.link_bmesh_object(name, bm, material=mat, location=location, smooth=True)
 
 
+def create_torch_flame(
+    scene: bpy.types.Scene,
+    location: tuple[float, float, float] = (0.0, 0.0, 1.6),
+    name: str = "TorchFlame",
+    scale: float = 1.0,
+    frame_start: int = 1,
+    frame_end: int = 72,
+) -> list[bpy.types.Object]:
+    """Slender luminous golden-amber torch flame with soft glow halo & dancing orange Point light."""
+    flame_mat = _make_realistic_fire_material(f"{name}_Mat", emission_strength=6.8)
+    pole_mat = materials.make_aged_wood(f"{name}_Pole", "#3D2618", "#1E120B")
+
+    bm_pole = bmesh.new()
+    bmesh.ops.create_cone(
+        bm_pole, cap_ends=True, segments=10,
+        radius1=0.045 * scale, radius2=0.065 * scale, depth=1.55 * scale,
+        matrix=Matrix.Translation((location[0], location[1], location[2] - 0.78 * scale)),
+    )
+    pole = safe_bpy.link_bmesh_object(f"{name}_Pole", bm_pole, material=pole_mat, smooth=True)
+    tongue = _build_twisted_flame_mesh(
+        f"{name}_Tongue", 0.14 * scale, 0.62 * scale, 2.2, 1, flame_mat, location
+    )
+    ld = bpy.data.lights.new(f"{name}_LightData", type="POINT")
+    ld.energy = 320.0 * scale
+    ld.color = (1.0, 0.64, 0.24)
+    ld.shadow_soft_size = 0.25
+    lo = bpy.data.objects.new(f"{name}_Light", ld)
+    lo.location = (location[0], location[1], location[2] + 0.35 * scale)
+    scene.collection.objects.link(lo)
+
+    for i in range(0, 13):
+        t = i / 12.0
+        fr = int(round(frame_start + t * max(1, frame_end - frame_start)))
+        ld.energy = max(120.0, 320.0 * scale * (1.0 + 0.25 * math.sin(t * 20.0) + 0.12 * math.sin(t * 37.0)))
+        ld.keyframe_insert(data_path="energy", frame=fr)
+        tongue.scale = (1.0 + 0.08 * math.sin(t * 18.0), 1.0 + 0.08 * math.cos(t * 21.0), 1.0 + 0.14 * math.sin(t * 24.0))
+        tongue.keyframe_insert(data_path="scale", frame=fr)
+    return [pole, tongue, lo]
+
+
 def create_fire(
     scene: bpy.types.Scene,
     location: tuple[float, float, float] = (0.0, 0.0, 0.0),

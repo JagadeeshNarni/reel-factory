@@ -18,9 +18,12 @@
 
 ## Asset Lookup & Procedural Fallback
 - `safe_bpy.load_hero_prop(name, episode_dir, repo_root)` checks:
-  1. `workspace/<id>/assets/<name>.glb|.fbx`
-  2. `assets/3d/hero_props/<name>.glb|.fbx`
-- If neither exists (e.g., empty `assets/`), seamlessly build a clean procedural fallback prop using `primitives.py` / `cutaway.py`.
+  1. `assets/hero_props/` and `assets/`
+  2. `workspace/<id>/assets/`
+  3. `common-assets/hero_props/`
+- If no match exists, build a procedural fallback and report its proxy status.
+- An episode-authored `reference_profile` may set `relief_density` to 0–3 for extra facade detail. A profiled procedural model is still a proxy and must be compared with its reference; it is not automatically a faithful match.
+- Imported armature custom-shape controls are excluded from render geometry and metric bounds; adapt and fit-check character meshes before reuse.
 
 ## Dynamic Episode Scene Hook
 - `scene_runner.py` reads `workspace/<id>/episode_manifest.json` and renders each 3D beat (`beat_<nn>.mp4` or `beat_<nn>_still.png` when `--still-only`).

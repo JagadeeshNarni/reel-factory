@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import shutil
@@ -94,26 +95,15 @@ def audit_anti_primitive_rules(manifest) -> list[str]:
     return flags
 
 
-def analyze_video_motion(
-    mp4_path: Path, min_mad: float | None = None, video_format: str = "short"
+def analyze_image_motion(
+    images: list[Image.Image], min_mad: float | None = None, video_format: str = "short"
 ) -> dict[str, object]:
-    """v5.1 Pixel-Motion QA Gate: sample frames at 10%, 50%, 90% and compute mean absolute pixel difference (MAD).
-    HARD-FAILS if MAD < min_mad (static frozen slideshow)."""
-    import subprocess
-    import tempfile
+    """Measure frame changes outside the configured subtitle safe zone."""
     import numpy as np
-    from engine.utils import resolve_ffmpeg
 
-    if not mp4_path.is_file():
-        return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "missing mp4"}
-
-    ff_exe = resolve_ffmpeg()
     cfg = load_yaml("visual_guardrails.yaml")
     if min_mad is None:
         min_mad = float(cfg["motion"]["min_pair_mad"])
-    dur = probe_media_duration(mp4_path)
-    if dur <= 0:
-        raise ValueError(f"Invalid video duration: {mp4_path}")
     fmt = cfg["video"]["safe_zones"][video_format]
     zone = fmt["captions"]
     mask = np.ones((240, 240), dtype=bool)
@@ -123,7 +113,37 @@ def analyze_video_motion(
     y1 = max(0, min(240, math.ceil(240 * zone["y_max"] / fmt["height"])))
     mask[y0:y1, x0:x1] = False
 
-    arrays: list[np.ndarray] = []
+    if len(images) != 3:
+        raise ValueError("Motion analysis requires exactly three frames")
+    arrays = [np.asarray(im.convert("RGB").resize((240, 240)), dtype=np.float32) for im in images]
+    mad_12 = float(np.mean(np.abs(arrays[0] - arrays[1])[mask]))
+    mad_23 = float(np.mean(np.abs(arrays[1] - arrays[2])[mask]))
+    min_pair = min(mad_12, mad_23)
+    passed = min_pair >= min_mad
+    return {
+        "mad_10_50": round(mad_12, 2),
+        "mad_50_90": round(mad_23, 2),
+        "min_mad": round(min_pair, 2),
+        "passed": passed,
+        "flag": None if passed else f"frozen/static beat (min_mad={min_pair:.2f} < {min_mad})",
+    }
+
+
+def analyze_video_motion(
+    mp4_path: Path, min_mad: float | None = None, video_format: str = "short"
+) -> dict[str, object]:
+    """Sample a video at 10%, 50%, 90% and compute caption-masked pixel motion."""
+    import subprocess
+    import tempfile
+    from engine.utils import resolve_ffmpeg
+
+    if not mp4_path.is_file():
+        return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "missing mp4"}
+    ff_exe = resolve_ffmpeg()
+    dur = probe_media_duration(mp4_path)
+    if dur <= 0:
+        raise ValueError(f"Invalid video duration: {mp4_path}")
+    images: list[Image.Image] = []
     with tempfile.TemporaryDirectory() as td:
         for idx, frac in enumerate((0.10, 0.50, 0.90)):
             out_png = Path(td) / f"f_{idx}.png"
@@ -134,23 +154,59 @@ def analyze_video_motion(
             )
             if out_png.is_file():
                 with Image.open(out_png) as im:
-                    arrays.append(np.asarray(im.convert("RGB").resize((240, 240)), dtype=np.float32))
+                    images.append(im.convert("RGB"))
 
-    if len(arrays) < 3:
+    if len(images) < 3:
         return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "insufficient frames"}
+    return {"video": str(mp4_path), **analyze_image_motion(images, min_mad, video_format)}
 
-    mad_12 = float(np.mean(np.abs(arrays[0] - arrays[1])[mask]))
-    mad_23 = float(np.mean(np.abs(arrays[1] - arrays[2])[mask]))
-    min_pair = min(mad_12, mad_23)
-    passed = min_pair >= min_mad
-    return {
-        "video": str(mp4_path),
-        "mad_10_50": round(mad_12, 2),
-        "mad_50_90": round(mad_23, 2),
-        "min_mad": round(min_pair, 2),
-        "passed": passed,
-        "flag": None if passed else f"frozen/static beat (min_mad={min_pair:.2f} < {min_mad})",
-    }
+
+def analyze_scene_motion(telemetry_path: Path, clip_path: Path, beat_index: int) -> dict[str, object]:
+    """Verify that exported scene-element samples belong to the rendered 3D clip."""
+    def failed(reason: str) -> dict[str, object]:
+        return {"passed": False, "flag": reason, "animated_elements": []}
+
+    if not telemetry_path.is_file():
+        return failed(f"missing scene-motion telemetry: {telemetry_path}")
+    if not clip_path.is_file():
+        return failed(f"missing 3D clip: {clip_path}")
+    try:
+        telemetry = json.loads(telemetry_path.read_text(encoding="utf-8"))
+        with clip_path.open("rb") as clip:
+            clip_hash = hashlib.file_digest(clip, "sha256").hexdigest()
+    except (OSError, ValueError) as exc:
+        return failed(f"cannot read scene-motion evidence: {exc}")
+    if not isinstance(telemetry, dict) or telemetry.get("beat") != beat_index:
+        return failed("scene-motion telemetry has the wrong beat")
+    if telemetry.get("clip_sha256") != clip_hash:
+        return failed("scene-motion telemetry does not match the 3D clip")
+    frames = telemetry.get("frames")
+    start, end = telemetry.get("frame_start"), telemetry.get("frame_end")
+    if not isinstance(start, int) or not isinstance(end, int) or start >= end:
+        return failed("scene-motion telemetry has invalid frame bounds")
+    expected_frames = [round(start + (end - start) * fraction) for fraction in (0.1, 0.5, 0.9)]
+    if frames != expected_frames or len(set(expected_frames)) != 3:
+        return failed("scene-motion telemetry lacks three distinct sample frames")
+    elements = telemetry.get("animated_elements")
+    if not isinstance(elements, list):
+        return failed("scene-motion telemetry has invalid animated elements")
+    animated = []
+    for element in elements:
+        if not isinstance(element, dict) or element.get("category") not in {"character", "character_bone", "foliage", "vfx"}:
+            continue
+        samples = element.get("samples")
+        if not isinstance(samples, list) or len(samples) != 3:
+            continue
+        if not all(isinstance(sample, list) and sample and len(sample) == len(samples[0]) for sample in samples):
+            continue
+        if not all(isinstance(value, (int, float)) and math.isfinite(value) for sample in samples for value in sample):
+            continue
+        max_delta = max(abs(a - b) for first, second in zip(samples, samples[1:]) for a, b in zip(first, second))
+        if max_delta > 0:
+            animated.append({"name": element.get("name"), "category": element["category"], "max_sample_delta": max_delta})
+    if not animated:
+        return failed("no verified scene-element motion in telemetry")
+    return {"passed": True, "flag": None, "frames": frames, "animated_elements": animated}
 
 
 def analyze_frame_visibility(
@@ -320,9 +376,13 @@ def run_qa_inspection(
         if beat.render_track == "track_b_3d":
             video_path = ep_dir / beat.video_file if beat.video_file else ep_dir / "beats" / f"beat_{beat.index:02d}.mp4"
             motion = analyze_video_motion(video_path, video_format=manifest.format)
-            motion_reports.append({"beat": beat.index, **motion})
+            telemetry_path = ep_dir / "renders" / f"beat_{beat.index:02d}_motion.json"
+            scene_motion = analyze_scene_motion(telemetry_path, video_path, beat.index)
+            motion_reports.append({"beat": beat.index, **motion, "scene_motion": scene_motion})
             if not motion["passed"]:
                 anti_primitive_flags.append(f"beat_{beat.index:02d}_motion: {motion['flag']}")
+            if not scene_motion["passed"]:
+                anti_primitive_flags.append(f"beat_{beat.index:02d}_scene_motion: {scene_motion['flag']}")
     # Also incorporate Blender metric scale audits (character <= 2.2m & <= 15% tall landmark height)
     for audit_file in sorted(ep_dir.glob("scale_audit_beat_*.json")):
         a_data = json.loads(audit_file.read_text(encoding="utf-8"))

@@ -1,19 +1,43 @@
 import io
+import hashlib
 import importlib.util
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
+from types import ModuleType, SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import soundfile as sf
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from engine import align, art_director, audio_mixer, map_builder, mesh_gen, packager, qa_inspector, script_gen, stager, tts_engine
+from engine import align, art_director, asset_qa, audio_mixer, map_builder, mesh_gen, packager, production_audit, qa_inspector, script_gen, stager, tts_engine
 from engine.utils import load_yaml
+
+
+class RigControlTests(unittest.TestCase):
+    def test_control_shapes_are_hidden_and_excluded_from_bounds(self):
+        path = Path(__file__).resolve().parents[1] / "tracks" / "track_b_blender" / "blender_lib" / "asset_adapter.py"
+        spec = importlib.util.spec_from_file_location("test_asset_adapter", path)
+        module = importlib.util.module_from_spec(spec)
+        fake_mathutils = ModuleType("mathutils")
+        fake_mathutils.Vector = MagicMock()
+        fake_blender_lib = ModuleType("blender_lib")
+        fake_blender_lib.anim_loader = MagicMock()
+        fake_blender_lib.scale_rules = MagicMock()
+        with patch.dict(sys.modules, {"bpy": MagicMock(), "mathutils": fake_mathutils, "blender_lib": fake_blender_lib}):
+            spec.loader.exec_module(module)
+        control = MagicMock()
+        control.hide_render = False
+        body = MagicMock(type="MESH")
+        armature = MagicMock(type="ARMATURE")
+        armature.pose.bones = [SimpleNamespace(custom_shape=control)]
+        result = module.exclude_rig_controls([armature, body, control])
+        self.assertEqual(result, [armature, body])
+        self.assertTrue(control.hide_render)
 
 
 class VoiceSelectionTests(unittest.TestCase):
@@ -305,8 +329,93 @@ class ArtDirectionTests(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     art_director.extract_palette_from_refs("sample")
 
+    def test_reference_crop_excludes_background_and_missing_selection_fails(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ep = Path(temp)
+            image = ep / "reference.png"
+            source = Image.new("RGB", (120, 120), (20, 40, 200))
+            ImageDraw.Draw(source).rectangle((40, 40, 79, 79), fill=(180, 90, 30))
+            source.save(image)
+            from engine.schema import RefPhotoItem, RefsManifest
+
+            ref = RefPhotoItem(subject="sample", prop_name="sample", local_path=str(image),
+                               source_url="https://example.test", attribution="test",
+                               width=120, height=120)
+            (ep / "refs_manifest.json").write_text(
+                RefsManifest(episode_id="sample", refs=[ref]).model_dump_json(), encoding="utf-8"
+            )
+            (ep / "assets").mkdir()
+            spec = ep / "assets" / "sample_proxy_spec.json"
+            spec.write_text(json.dumps({"reference_image": image.name, "reference_crop": [1/3, 1/3, 2/3, 2/3]}))
+            with patch.object(art_director, "ensure_episode_workspace", return_value=ep):
+                self.assertEqual(art_director.extract_palette_from_refs("sample"), ["#B45A1E"])
+                spec.write_text(json.dumps({"reference_image": "missing.png"}))
+                with self.assertRaises(FileNotFoundError):
+                    art_director.extract_palette_from_refs("sample")
+
+    def test_retains_small_saturated_accent_from_reference(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ep = Path(temp)
+            image = ep / "reference.png"
+            pixels = np.zeros((120, 120, 3), dtype=np.uint8)
+            for x in range(120):
+                pixels[:, x] = (90 + x, 55 + x // 2, 30 + x // 3)
+            pixels[55:61, 55:61] = (30, 130, 100)
+            Image.fromarray(pixels).save(image)
+            from engine.schema import RefPhotoItem, RefsManifest
+
+            ref = RefPhotoItem(subject="sample", prop_name="sample", local_path=str(image),
+                               source_url="https://example.test", attribution="test",
+                               width=120, height=120)
+            (ep / "refs_manifest.json").write_text(
+                RefsManifest(episode_id="sample", refs=[ref]).model_dump_json(), encoding="utf-8"
+            )
+            (ep / "assets").mkdir()
+            (ep / "assets" / "sample_proxy_spec.json").write_text(
+                json.dumps({"reference_image": image.name, "reference_crop": [0, 0, 1, 1]})
+            )
+            with patch.object(art_director, "ensure_episode_workspace", return_value=ep):
+                colors = art_director.extract_palette_from_refs("sample")
+            self.assertIn("#1E8264", colors)
+
 
 class SatelliteTests(unittest.TestCase):
+    def test_mercator_nodes_share_the_stitched_plane_at_multiple_latitudes(self):
+        for lat, lon in ((0.0, 0.0), (52.5, 13.4), (-33.8, 151.2)):
+            zoom = 17
+            x, y = map_builder._latlon_to_tile_xy(lat, lon, zoom)
+            bounds = map_builder._tile_mercator_bounds(int(x) - 4, int(y) - 4, 8, 8, zoom)
+            scale = np.cos(np.radians(lat))
+            center_x, center_y = map_builder.latlon_to_mercator(lat, lon)
+            width = (bounds["max_x"] - bounds["min_x"]) * scale
+            height = (bounds["max_y"] - bounds["min_y"]) * scale
+            ox = ((bounds["min_x"] + bounds["max_x"]) / 2 - center_x) * scale
+            oy = ((bounds["min_y"] + bounds["max_y"]) / 2 - center_y) * scale
+            node_lat, node_lon = lat + .001, lon + .001
+            u, v = map_builder._normalized_mercator_point(node_lat, node_lon, bounds)
+            lx, ly = map_builder._latlon_to_local_m(node_lat, node_lon, lat, lon)
+            self.assertAlmostEqual(ox + (u - .5) * width, lx, places=7)
+            self.assertAlmostEqual(oy + (v - .5) * height, ly, places=7)
+            self.assertGreater(abs(((ox + (u - .5) * width + width * .01) - lx) / width * 2048), 2)
+
+    def test_map_qa_draws_footprints_on_matching_satellite_pixels(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ep = Path(temp)
+            maps = ep / "maps"
+            maps.mkdir()
+            Image.new("RGB", (640, 640), "black").save(maps / "ground_ortho.png")
+            (maps / "ground_ortho_meta.json").write_text(json.dumps({
+                "width_m": 640, "height_m": 640, "offset_x_m": 20, "offset_y_m": -10,
+            }))
+            (maps / "osm_layout.json").write_text(json.dumps({
+                "buildings": [{"points": [[20, -10], [30, -10], [30, 0], [20, 0]]}],
+            }))
+            with patch.object(asset_qa, "ensure_episode_workspace", return_value=ep):
+                result = asset_qa.generate_map_vs_layout_qa("sample")
+            with Image.open(result) as image:
+                self.assertEqual(image.getpixel((656 + 320, 48 + 320)), (255, 60, 60))
+                self.assertEqual(image.getpixel((656 + 300, 48 + 300)), (0, 0, 0))
+
     def test_eight_by_eight_and_failed_tile_is_not_silently_substituted(self):
         image = io.BytesIO()
         Image.new("RGB", (256, 256), "red").save(image, format="PNG")
@@ -334,6 +443,60 @@ class SatelliteTests(unittest.TestCase):
 
 
 class MotionTests(unittest.TestCase):
+    def test_final_video_motion_report_samples_each_beat_and_requires_telemetry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ep = Path(temp)
+            video = ep / "final.mp4"
+            video.touch()
+            manifest = {
+                "episode_id": "sample", "format": "short", "fps": 30,
+                "beats": [{"index": 1, "start_sec": 0.0, "end_sec": 2.0, "render_track": "track_b_3d"}],
+            }
+            (ep / "episode_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            counter = iter((0, 1, 2))
+
+            def frame(command, **kwargs):
+                pixels = np.zeros((240, 240, 3), dtype=np.uint8)
+                pixels[10:100, 10:100] = next(counter) * 100
+                Image.fromarray(pixels).save(command[-1])
+                return subprocess.CompletedProcess(command, 0)
+
+            with (
+                patch.object(production_audit, "ensure_episode_workspace", return_value=ep),
+                patch.object(production_audit, "probe_media_duration", return_value=2.0),
+                patch.object(production_audit.subprocess, "run", side_effect=frame),
+            ):
+                report = production_audit.audit_final_motion("sample", video, ep / "audit")
+            self.assertEqual(report["beats"][0]["sample_times_s"], [0.2, 1.0, 1.8])
+            self.assertTrue(report["beats"][0]["pixel_motion"]["passed"])
+            self.assertFalse(report["beats"][0]["scene_motion"]["passed"])
+            self.assertTrue((ep / "audit" / "motion_strips.png").is_file())
+            self.assertIn("motion diagnostics only", report["scope"])
+
+    def test_scene_motion_requires_actual_samples_for_matching_clip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            clip, telemetry = root / "beat.mp4", root / "motion.json"
+            clip.write_bytes(b"animated clip")
+            self.assertFalse(qa_inspector.analyze_scene_motion(telemetry, clip, 1)["passed"])
+            data = {
+                "beat": 1, "frame_start": 1, "frame_end": 101, "frames": [11, 51, 91],
+                "clip_sha256": hashlib.sha256(clip.read_bytes()).hexdigest(),
+                "animated_elements": [{
+                    "name": "character", "category": "character",
+                    "samples": [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0]],
+                }],
+            }
+            telemetry.write_text(json.dumps(data), encoding="utf-8")
+            self.assertTrue(qa_inspector.analyze_scene_motion(telemetry, clip, 1)["passed"])
+            data["animated_elements"][0]["samples"] = [[0.0, 0.0]] * 3
+            telemetry.write_text(json.dumps(data), encoding="utf-8")
+            self.assertFalse(qa_inspector.analyze_scene_motion(telemetry, clip, 1)["passed"])
+            data["animated_elements"][0]["samples"] = [[0.0], [1.0], [2.0]]
+            data["clip_sha256"] = "stale"
+            telemetry.write_text(json.dumps(data), encoding="utf-8")
+            self.assertFalse(qa_inspector.analyze_scene_motion(telemetry, clip, 1)["passed"])
+
     def _motion_result(self, caption_only):
         with tempfile.TemporaryDirectory() as temp:
             video = Path(temp) / "beat.mp4"
@@ -410,6 +573,42 @@ class InspectionStatusTests(unittest.TestCase):
             stored = json.loads((ep / "episode_manifest.json").read_text())
             self.assertEqual(stored["qa_status"], "needs_fix")
             self.assertEqual(json.loads((ep / "qa_log.json").read_text())["status"], "needs_review")
+
+
+class ParallaxAndCharacterTests(unittest.TestCase):
+    def test_reference_cutout_removes_top_sky_and_preserves_warm_architecture(self):
+        from engine import ref_cutout
+
+        with tempfile.TemporaryDirectory() as temp:
+            src = Path(temp) / "ref.jpg"
+            out = Path(temp) / "clean.png"
+            arr = np.zeros((200, 160, 3), dtype=np.uint8)
+            arr[:90, :] = (185, 200, 215)  # cool bright sky at top
+            arr[40:140, 50:110] = (140, 95, 65)  # tower silhouette rising into sky
+            arr[110:, :] = (230, 215, 190)  # warm cream lower wall
+            Image.fromarray(arr, mode="RGB").save(src)
+            ref_cutout.generate_reference_cutout(src, out, force=True)
+            with Image.open(out) as im:
+                rgba = np.asarray(im.convert("RGBA"))
+            self.assertLess(int(rgba[10, 10, 3]), 20)
+            self.assertGreater(int(rgba[90, 80, 3]), 235)
+            self.assertGreater(int(rgba[160, 20, 3]), 235)
+
+    def test_character_resolver_skips_headless_parts_and_matches_role_synonyms(self):
+        from engine import cast_resolver
+
+        self.assertFalse(cast_resolver._is_complete_character_asset("male_peasant"))
+        self.assertFalse(cast_resolver._is_complete_character_asset("female_peasant_arms"))
+        self.assertFalse(cast_resolver._is_complete_character_asset("building_blacksmith_red"))
+        self.assertTrue(cast_resolver._is_complete_character_asset("villager_cozy_hiker"))
+        score, conflict = cast_resolver._score_candidate("visitor", "villager_cozy_hiker", category="characters")
+        self.assertIsNone(conflict)
+        self.assertGreaterEqual(score, 0.65)
+
+    def test_production_audit_rejects_path_traversal_episode_id(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(ValueError):
+                production_audit.audit_final_motion("../escape", Path(temp) / "v.mp4", Path(temp) / "out")
 
 
 if __name__ == "__main__":

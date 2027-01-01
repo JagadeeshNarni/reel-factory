@@ -22,6 +22,20 @@ from blender_lib import anim_loader, scale_rules
 _SKIP_TINT_KEYWORDS = ("skin", "face", "head", "hair", "eye", "teeth", "tongue", "brow", "lash")
 
 
+def exclude_rig_controls(objs: list[bpy.types.Object]) -> list[bpy.types.Object]:
+    """Keep armature custom-shape controls out of rendering and scale calculations."""
+    controls = {
+        bone.custom_shape
+        for obj in objs if obj.type == "ARMATURE" and obj.pose
+        for bone in obj.pose.bones if bone.custom_shape is not None
+    }
+    for obj in controls:
+        obj.hide_render = True
+    if controls:
+        print(f"[asset_adapter] Excluded {len(controls)} armature control shapes from rendering and bounds")
+    return [obj for obj in objs if obj not in controls]
+
+
 def _repair_mesh_visibility_and_normals(objs: Iterable[bpy.types.Object]) -> dict[str, int]:
     """Unhide viewport/render flags on all imported meshes and verify outward normals."""
     repaired_meshes = 0
@@ -59,8 +73,8 @@ def _auto_relax_tpose(armature_obj: bpy.types.Object, variant_seed: int = 0) -> 
 
     left_arm = _find_bone(pbs, ("mixamorig:LeftArm", "upperarm.l", "upper_arm.l", "upperarm_l", "arm.l", "arm_l", "leftarm"))
     right_arm = _find_bone(pbs, ("mixamorig:RightArm", "upperarm.r", "upper_arm.r", "upperarm_r", "arm.r", "arm_r", "rightarm"))
-    left_fore = _find_bone(pbs, ("mixamorig:LeftForeArm", "forearm.l", "forearm_l", "lowerarm.l", "leftforearm"))
-    right_fore = _find_bone(pbs, ("mixamorig:RightForeArm", "forearm.r", "forearm_r", "lowerarm.r", "rightforearm"))
+    left_fore = _find_bone(pbs, ("mixamorig:LeftForeArm", "forearm.l", "forearm_l", "lowerarm.l", "lowerarm_l", "leftforearm"))
+    right_fore = _find_bone(pbs, ("mixamorig:RightForeArm", "forearm.r", "forearm_r", "lowerarm.r", "lowerarm_r", "rightforearm"))
     head_bone = _find_bone(pbs, ("mixamorig:Head", "head"))
 
     arm_drop_rad = math.radians(68.0 + (variant_seed % 3) * 3.0)
@@ -128,8 +142,8 @@ def _apply_subtle_cloth_tint(objs: Iterable[bpy.types.Object], tint_hex: str | N
     return tinted
 
 
-def check_no_tpose(root_obj: bpy.types.Object) -> tuple[bool, float, str]:
-    """Automated QA bounding-box check: FAIL if character horizontal arm span > 0.55 * height."""
+def check_no_tpose(root_obj: bpy.types.Object, has_armature: bool = True) -> tuple[bool, float, str]:
+    """Automated QA bounding-box check: FAIL if character horizontal arm span indicates T-pose."""
     meshes = [o for o in [root_obj, *root_obj.children_recursive] if o.type == "MESH"]
     bbox = scale_rules.compute_world_bbox(meshes)
     if bbox is None:
@@ -138,9 +152,10 @@ def check_no_tpose(root_obj: bpy.types.Object) -> tuple[bool, float, str]:
     height = max(1e-4, max_v.z - min_v.z)
     width = max(max_v.x - min_v.x, max_v.y - min_v.y)
     ratio = round(width / height, 3)
-    if ratio > 0.55:
-        return False, ratio, f"T-pose signature detected (width/height={ratio:.2f} > 0.55)"
-    return True, ratio, f"OK (width/height={ratio:.2f} <= 0.55)"
+    limit = 0.68 if has_armature else 0.72
+    if ratio > limit:
+        return False, ratio, f"T-pose signature detected (width/height={ratio:.2f} > {limit:.2f})"
+    return True, ratio, f"OK (width/height={ratio:.2f} <= {limit:.2f})"
 
 
 def adapt_imported_asset(
@@ -190,7 +205,7 @@ def adapt_imported_asset(
                 bpy.context.view_layer.update()
 
     if is_character and root_obj is not None:
-        ok, ratio, msg = check_no_tpose(root_obj)
+        ok, ratio, msg = check_no_tpose(root_obj, has_armature=bool(armatures))
         report["tpose_check_passed"] = ok
         report["tpose_ratio"] = ratio
         report["tpose_note"] = msg

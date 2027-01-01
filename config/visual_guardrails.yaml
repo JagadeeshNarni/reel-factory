@@ -13,6 +13,10 @@ map:
 motion:
   min_pair_mad: 2.0
 
+reference_architecture:
+  max_base_value: 0.55
+  daylight_exposure: -0.35
+
 visibility:
   min_figure_ground_luminance_delta: 0.25
   min_frame_mean_luminance: 0.20

@@ -141,6 +141,71 @@ def get_common_assets_inventory(limit_per_category: int = 200) -> dict[str, Any]
     return inventory
 
 
+_CHARACTER_ROLE_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "visitor": ("hiker", "teen", "shopkeeper"),
+    "traveler": ("hiker", "shopkeeper"),
+    "tourist": ("hiker", "teen"),
+    "citizen": ("shopkeeper", "teacher", "baker"),
+    "person": ("teacher", "shopkeeper", "hiker"),
+    "child": ("kid", "toddler"),
+    "boy": ("kid", "teen"),
+    "girl": ("kid", "teen"),
+    "attendant": ("shopkeeper", "market_vendor", "farmer"),
+    "servant": ("farmer", "baker", "gardener"),
+    "merchant": ("market_vendor", "shopkeeper", "baker"),
+    "elder": ("grandpa", "grandma", "librarian"),
+    "scholar": ("librarian", "teacher", "grandpa"),
+    "ruler": ("grandpa", "teacher"),
+    "royal": ("grandma", "grandpa"),
+    "couple": ("grandma", "grandpa"),
+    "king": ("grandpa", "teacher"),
+    "queen": ("grandma", "teacher"),
+    "noble": ("teacher", "grandma", "grandpa"),
+    "guard": ("warrior", "ranger", "knight"),
+    "soldier": ("warrior", "knight", "ranger"),
+}
+
+_NON_COMPLETE_CHARACTER_STEMS = (
+    "building_",
+    "archery_",
+    "parking_",
+    "milking_stool",
+    "smokebomb",
+    "viking_helmet",
+    "wizard_hat",
+    "wizard_staff",
+    "male_peasant",
+    "female_peasant",
+    "qt_male",
+    "qt_female",
+)
+
+_MODULAR_PART_SUFFIXES = (
+    "_arms",
+    "_body",
+    "_legs",
+    "_feet",
+    "_boots",
+    "_bracer",
+    "_belts",
+    "_hood",
+    "_helmet",
+    "_pauldrons",
+    "_pauldron",
+    "_kneepads",
+    "_knee_pads",
+)
+
+
+def _is_complete_character_asset(stem: str) -> bool:
+    sl = stem.lower()
+    if any(sl.startswith(prefix) or sl == prefix for prefix in _NON_COMPLETE_CHARACTER_STEMS):
+        return False
+    if any(sl.endswith(suf) for suf in _MODULAR_PART_SUFFIXES):
+        return False
+    return True
+
+
 def _score_candidate(
     query: str,
     candidate_stem: str,
@@ -155,10 +220,21 @@ def _score_candidate(
     if not q_tokens:
         return 0.0, "empty query"
 
+    if category == "characters" and not _is_complete_character_asset(candidate_stem):
+        return 0.0, "non-character prop or headless modular body part"
+
+    synonym_expanded = False
     if category == "animations":
         for tok in list(q_tokens):
             for syn in _ANIMATION_SYNONYMS.get(tok, ()):
                 q_tokens.add(syn)
+    elif category == "characters":
+        for tok in list(q_tokens):
+            syns = _CHARACTER_ROLE_SYNONYMS.get(tok)
+            if syns:
+                synonym_expanded = True
+                for syn in syns:
+                    q_tokens.add(syn)
 
     stem_l = candidate_stem.lower()
     stem_tokens = _tokenize(stem_l)
@@ -182,9 +258,11 @@ def _score_candidate(
     if primary_tokens and (primary_tokens[-1] in stem_tokens or primary_tokens[0] in stem_tokens):
         raw_score += 0.20
 
-    # Animations are generic skeletons, so synonym match passes cleanly
+    # Animations and synonym-matched complete human meshes pass cleanly when non-conflicting
     if category == "animations" and (exact_matches or partial_matches):
         raw_score = max(raw_score, 0.80)
+    elif category == "characters" and synonym_expanded and exact_matches:
+        raw_score = max(raw_score, 0.72)
 
     return round(min(1.0, raw_score), 3), None
 

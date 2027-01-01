@@ -13,6 +13,28 @@ from mathutils import Matrix
 from blender_lib import materials, safe_bpy
 
 
+def _polygon_points(points: list, scale: float) -> list[tuple[float, float]]:
+    result: list[tuple[float, float]] = []
+    for point in points:
+        xy = (float(point[0]) * scale, float(point[1]) * scale)
+        if not result or xy != result[-1]:
+            result.append(xy)
+    if len(result) > 1 and result[0] == result[-1]:
+        result.pop()
+    return result
+
+
+def _add_footprint(walls: bmesh.types.BMesh, roof: bmesh.types.BMesh,
+                   points: list[tuple[float, float]], base: float, height: float) -> None:
+    """Extrude the actual OSM polygon rather than an axis-aligned bounding box."""
+    bottom = [walls.verts.new((x, y, base)) for x, y in points]
+    top = [walls.verts.new((x, y, base + height)) for x, y in points]
+    for i in range(len(points)):
+        j = (i + 1) % len(points)
+        walls.faces.new((bottom[i], bottom[j], top[j], top[i]))
+    roof.faces.new([roof.verts.new((x, y, base + height)) for x, y in points])
+
+
 def _drape_ortho_ground(maps_dir: Path, ground_z: float = 0.0) -> bpy.types.Object | None:
     """Drape workspace/<id>/maps/ground_ortho.png onto a 1:1 metric UV-mapped terrain plane."""
     ortho_png = maps_dir / "ground_ortho.png"
@@ -53,6 +75,41 @@ def _drape_ortho_ground(maps_dir: Path, ground_z: float = 0.0) -> bpy.types.Obje
     return obj
 
 
+def _project_ortho_material(maps_dir: Path, scale_m_to_bu: float) -> bpy.types.Material | None:
+    image_path = maps_dir / "ground_ortho.png"
+    meta_path = maps_dir / "ground_ortho_meta.json"
+    if not image_path.is_file() or not meta_path.is_file():
+        return None
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    width = float(meta["width_m"]) * scale_m_to_bu
+    height = float(meta["height_m"]) * scale_m_to_bu
+    ox = float(meta["offset_x_m"]) * scale_m_to_bu
+    oy = float(meta["offset_y_m"]) * scale_m_to_bu
+    if width <= 0 or height <= 0:
+        raise ValueError("Invalid satellite plane dimensions")
+    mat = bpy.data.materials.new("OSM_ProjectedSatellite")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    bsdf = next(node for node in nt.nodes if node.type == "BSDF_PRINCIPLED")
+    position = nt.nodes.new("ShaderNodeNewGeometry")
+    separate = nt.nodes.new("ShaderNodeSeparateXYZ")
+    combine = nt.nodes.new("ShaderNodeCombineXYZ")
+    nt.links.new(position.outputs["Position"], separate.inputs[0])
+    for axis, size, offset in (("X", width, ox), ("Y", height, oy)):
+        adjust = nt.nodes.new("ShaderNodeMath")
+        adjust.operation = "MULTIPLY_ADD"
+        adjust.inputs[1].default_value = 1.0 / size
+        adjust.inputs[2].default_value = 0.5 - offset / size
+        nt.links.new(separate.outputs[axis], adjust.inputs[0])
+        nt.links.new(adjust.outputs[0], combine.inputs[axis])
+    texture = nt.nodes.new("ShaderNodeTexImage")
+    texture.image = bpy.data.images.load(str(image_path), check_existing=True)
+    nt.links.new(combine.outputs[0], texture.inputs["Vector"])
+    nt.links.new(texture.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.88
+    return mat
+
+
 def build_osm_layout(
     osm_layout_path: Path,
     building_palette: list[str] | None = None,
@@ -74,7 +131,10 @@ def build_osm_layout(
         objs.append(ortho)
 
     wall_mats, roof_mats = materials.make_varied_building_materials(palette=building_palette)
-    road_mat = materials.make_asphalt("OSM_RoadSurface")
+    projected = _project_ortho_material(osm_layout_path.parent, scale_m_to_bu)
+    road_mat = projected or materials.make_asphalt("OSM_RoadSurface")
+    if projected is not None:
+        roof_mats = [projected] * len(roof_mats)
     water_mat = materials.make_reflective_water("OSM_WaterSurface", "#155E63")
     foliage_mat = materials.make_soil_grass("OSM_TreeCanopy", "#2D6A4F", "#1B4332")
     trunk_mat = materials.make_aged_wood("OSM_TreeTrunk")
@@ -139,31 +199,23 @@ def build_osm_layout(
         pts = bldg.get("points") or []
         if len(pts) < 3:
             continue
-        scaled = [(p[0] * scale_m_to_bu, p[1] * scale_m_to_bu) for p in pts]
+        scaled = _polygon_points(pts, scale_m_to_bu)
+        if len(set(scaled)) < 3 or len(set(scaled)) != len(scaled):
+            print(f"[osm_layout] Skipping invalid building footprint {bldg['id']}")
+            continue
         cx = sum(p[0] for p in scaled) / len(scaled)
         cy = sum(p[1] for p in scaled) / len(scaled)
         dist = math.hypot(cx, cy)
         if dist < hero_clearing_radius_bu or dist > 260.0:
             continue
 
-        xs = [p[0] for p in scaled]
-        ys = [p[1] for p in scaled]
-        bw = max(5.0, min(28.0, max(xs) - min(xs)))
-        bd = max(5.0, min(28.0, max(ys) - min(ys)))
         levels = int(bldg.get("levels", 2))
         bh = max(4.5, min(8.5, 4.5 + (levels - 1) * 1.4 + (bldg["id"] % 4) * 0.45))
 
         w_bm = bm_walls_list[(bldg["id"] + idx) % len(bm_walls_list)]
         r_bm = bm_roofs_list[(bldg["id"] * 3 + idx) % len(bm_roofs_list)]
 
-        bmesh.ops.create_cube(
-            w_bm, size=1.0,
-            matrix=Matrix.Translation((cx, cy, ground_z + bh * 0.5)) @ Matrix.Diagonal((bw, bd, bh, 1.0))
-        )
-        bmesh.ops.create_cube(
-            r_bm, size=1.0,
-            matrix=Matrix.Translation((cx, cy, ground_z + bh + 0.35)) @ Matrix.Diagonal((bw * 1.03, bd * 1.03, 0.7, 1.0))
-        )
+        _add_footprint(w_bm, r_bm, scaled, ground_z, bh)
 
     for i, (bm_w, mat_w) in enumerate(zip(bm_walls_list, wall_mats)):
         if len(bm_w.verts) > 0:
@@ -182,17 +234,11 @@ def build_osm_layout(
         pts = wb.get("points") or []
         if len(pts) < 3:
             continue
-        scaled = [(p[0] * scale_m_to_bu, p[1] * scale_m_to_bu) for p in pts]
-        cx = sum(p[0] for p in scaled) / len(scaled)
-        cy = sum(p[1] for p in scaled) / len(scaled)
-        xs = [p[0] for p in scaled]
-        ys = [p[1] for p in scaled]
-        ww = max(8.0, min(55.0, max(xs) - min(xs)))
-        wd = max(8.0, min(55.0, max(ys) - min(ys)))
-        bmesh.ops.create_cube(
-            bm_water, size=1.0,
-            matrix=Matrix.Translation((cx, cy, ground_z + 0.14)) @ Matrix.Diagonal((ww, wd, 0.2, 1.0))
-        )
+        scaled = _polygon_points(pts, scale_m_to_bu)
+        if len(set(scaled)) < 3 or len(set(scaled)) != len(scaled):
+            print(f"[osm_layout] Skipping invalid water footprint {wb.get('id')}")
+            continue
+        bm_water.faces.new([bm_water.verts.new((x, y, ground_z + 0.14)) for x, y in scaled])
     if len(bm_water.verts) > 0:
         objs.append(safe_bpy.link_bmesh_object("OSM_WaterBodies", bm_water, material=water_mat, smooth=False))
     else:

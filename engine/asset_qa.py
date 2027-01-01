@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from engine.ref_cutout import prepare_episode_reference_cutouts
 from engine.ref_fetcher import load_refs_manifest
 from engine.utils import BLENDER_LIB_DIR, ensure_episode_workspace, resolve_blender, run_cmd
 
@@ -36,34 +37,52 @@ def generate_map_vs_layout_qa(episode_id: str) -> Path | None:
     maps_dir = ep_dir / "maps"
     ortho_path = maps_dir / "ground_ortho.png"
     osm_path = maps_dir / "osm_layout.json"
-    if not ortho_path.is_file() or not osm_path.is_file():
+    meta_path = maps_dir / "ground_ortho_meta.json"
+    if not ortho_path.is_file() or not osm_path.is_file() or not meta_path.is_file():
         return None
 
     data = json.loads(osm_path.read_text(encoding="utf-8"))
-    radius = float(data.get("radius_m", 160.0))
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    width_m, height_m = float(meta["width_m"]), float(meta["height_m"])
+    offset_x, offset_y = float(meta["offset_x_m"]), float(meta["offset_y_m"])
+    if width_m <= 0 or height_m <= 0:
+        raise ValueError("Satellite ground dimensions must be positive")
     panel = 640
 
-    sat = _fit_cover(Image.open(ortho_path), panel, panel)
-    overlay = Image.new("RGB", (panel, panel), (22, 26, 34))
+    with Image.open(ortho_path) as source:
+        image_width, image_height = source.size
+        radius = data.get("radius_m")
+        if radius:
+            radius = float(radius)
+            x0 = round(((-radius - offset_x) / width_m + .5) * image_width)
+            x1 = round(((radius - offset_x) / width_m + .5) * image_width)
+            y0 = round((.5 - (radius - offset_y) / height_m) * image_height)
+            y1 = round((.5 - (-radius - offset_y) / height_m) * image_height)
+        else:
+            x0, y0, x1, y1 = 0, 0, image_width, image_height
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError("Invalid satellite QA crop")
+        sat = source.convert("RGB").crop((x0, y0, x1, y1)).resize((panel, panel), Image.Resampling.LANCZOS)
+    overlay = sat.copy()
     draw = ImageDraw.Draw(overlay)
 
     def _to_px(x_m: float, y_m: float) -> tuple[float, float]:
-        px = panel * 0.5 + (x_m / max(1.0, radius)) * (panel * 0.46)
-        py = panel * 0.5 - (y_m / max(1.0, radius)) * (panel * 0.46)
+        px = ((((x_m - offset_x) / width_m + 0.5) * image_width) - x0) * panel / (x1 - x0)
+        py = (((0.5 - (y_m - offset_y) / height_m) * image_height) - y0) * panel / (y1 - y0)
         return (px, py)
 
-    for w in data.get("water") or []:
+    for w in data.get("water_bodies") or []:
         pts = [_to_px(p[0], p[1]) for p in (w.get("polygon") or w.get("points") or []) if len(p) >= 2]
         if len(pts) >= 3:
-            draw.polygon(pts, fill=(44, 118, 152))
+            draw.line(pts + [pts[0]], fill=(40, 200, 255), width=1)
     for r in data.get("roads") or []:
         pts = [_to_px(p[0], p[1]) for p in (r.get("points") or []) if len(p) >= 2]
         if len(pts) >= 2:
-            draw.line(pts, fill=(96, 102, 112), width=4)
+            draw.line(pts, fill=(255, 215, 0), width=1)
     for b in data.get("buildings") or []:
         pts = [_to_px(p[0], p[1]) for p in (b.get("polygon") or b.get("points") or []) if len(p) >= 2]
         if len(pts) >= 3:
-            draw.polygon(pts, fill=(196, 154, 108), outline=(235, 220, 198))
+            draw.line(pts + [pts[0]], fill=(255, 60, 60), width=1)
 
     canvas = Image.new("RGB", (panel * 2 + 24, panel + 64), (16, 18, 24))
     canvas.paste(sat, (8, 48))
@@ -71,7 +90,7 @@ def generate_map_vs_layout_qa(episode_id: str) -> Path | None:
     cd = ImageDraw.Draw(canvas)
     f = _load_font(20)
     cd.text((14, 14), f"REAL SATELLITE ORTHO ({data.get('place_name', episode_id)})", fill=(240, 242, 248), font=f)
-    cd.text((panel + 22, 14), f"OSM LAYOUT FOOTPRINTS (radius={radius:.0f}m, bld={len(data.get('buildings') or [])})", fill=(240, 242, 248), font=f)
+    cd.text((panel + 22, 14), "SATELLITE + OSM OUTLINES", fill=(240, 242, 248), font=f)
 
     out_path = ep_dir / "qa_map_vs_layout.png"
     canvas.save(out_path)
@@ -101,6 +120,7 @@ def run_asset_qa(
 
     turntable_dir = ep_dir / "asset_qa_renders"
     turntable_dir.mkdir(exist_ok=True)
+    prepare_episode_reference_cutouts(ep_dir)
 
     blender_exe = resolve_blender()
     turntable_script = BLENDER_LIB_DIR / "turntable_qa.py"
@@ -108,6 +128,8 @@ def run_asset_qa(
         blender_exe,
         "--background",
         "--factory-startup",
+        "--python-exit-code",
+        "1",
         "--python",
         str(turntable_script),
         "--",

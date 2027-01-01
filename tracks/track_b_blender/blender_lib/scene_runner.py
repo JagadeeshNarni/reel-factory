@@ -7,6 +7,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
@@ -37,6 +38,7 @@ from blender_lib import (
     osm_layout,
     primitives,
     props,
+    ref_parallax,
     safe_bpy,
     scale_rules,
     structures,
@@ -92,6 +94,8 @@ def _import_common_or_video_glb(
     location: tuple[float, float, float],
     rotation_z_deg: float = 0.0,
     pose: str | None = None,
+    tint_hex: str | None = None,
+    variant_seed: int = 0,
 ) -> bpy.types.Object | None:
     """Import and adapt an asset selected by the episode's cast resolver."""
     before = set(bpy.data.objects)
@@ -100,7 +104,7 @@ def _import_common_or_video_glb(
     else:
         bpy.ops.import_scene.gltf(filepath=str(asset_path))
 
-    imported = [o for o in bpy.data.objects if o not in before]
+    imported = asset_adapter.exclude_rig_controls([o for o in bpy.data.objects if o not in before])
     if not imported:
         raise RuntimeError(f"Imported asset contains no objects: {asset_path}")
 
@@ -126,10 +130,60 @@ def _import_common_or_video_glb(
         pose=pose,
         repo_root=REPO_ROOT,
         episode_dir=episode_dir,
+        tint_hex=tint_hex,
+        variant_seed=variant_seed,
         is_character=(category == "characters"),
     )
 
     return root
+
+
+def _spawn_map_pulse_vfx(
+    scene: bpy.types.Scene,
+    radius_m: float,
+    frame_start: int,
+    frame_end: int,
+    accent_hex: str = "#FA6D1E",
+    ground_z: float = 0.0,
+) -> None:
+    """Spawn a clean animated glowing ring pulsing around the central OSM layout focal zone."""
+    s = accent_hex.strip().lstrip("#")
+    rgb = (
+        (int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0)
+        if len(s) == 6
+        else (0.98, 0.43, 0.12)
+    )
+    ring_r = max(25.0, min(140.0, radius_m * 0.24))
+    bpy.ops.mesh.primitive_torus_add(
+        major_radius=ring_r,
+        minor_radius=max(1.8, ring_r * 0.03),
+        major_segments=48,
+        minor_segments=12,
+        location=(0.0, 0.0, ground_z + 18.0),
+    )
+    ring = bpy.context.active_object
+    ring.name = "VFX_MapPulse_Ring"
+    mat = bpy.data.materials.new("VFX_MapPulse_Mat")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    emit.inputs["Color"].default_value = (*rgb, 1.0)
+    emit.inputs["Strength"].default_value = 3.2
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    ring.data.materials.append(mat)
+
+    total = max(1, frame_end - frame_start)
+    steps = min(total, 12)
+    for i in range(steps + 1):
+        t = i / float(max(1, steps))
+        frame = int(round(frame_start + t * total))
+        scale_xy = 0.85 + 0.35 * t
+        ring.scale = (scale_xy, scale_xy, 1.0)
+        ring.rotation_euler = (0.0, 0.0, t * math.radians(30.0))
+        ring.keyframe_insert(data_path="scale", frame=frame)
+        ring.keyframe_insert(data_path="rotation_euler", frame=frame)
 
 
 def _populate_scene_cast(
@@ -138,6 +192,7 @@ def _populate_scene_cast(
     episode_dir: Path,
     frame_start: int,
     frame_end: int,
+    art_direction: dict | None = None,
 ) -> dict[str, float]:
     """100% Topic-Agnostic Scene Assembler driven purely by beat.scene_cast in episode_manifest.json.
     Returns expected_heights dict for strict metric scale validation.
@@ -163,8 +218,20 @@ def _populate_scene_cast(
             osm_layout.build_osm_layout(
                 osm_path,
                 building_palette=sc.get("building_palette") or None,
+                hero_clearing_radius_bu=0.0,
                 ground_z=ground_z,
             )
+            accent_hex = ((art_direction or {}).get("palette") or {}).get("danger_or_vfx_accent") or "#FA6D1E"
+            _spawn_map_pulse_vfx(
+                scene,
+                radius_m=float(map_spec.get("radius_m", 500)),
+                frame_start=frame_start,
+                frame_end=frame_end,
+                accent_hex=accent_hex,
+                ground_z=ground_z,
+            )
+
+    char_tones = ((art_direction or {}).get("palette") or {}).get("character_tones") or []
 
     # 2. Data-driven metric characters (reading palette, silhouette_style, headgear_type, held_item, pose)
     humans = sc.get("humans") or []
@@ -203,9 +270,20 @@ def _populate_scene_cast(
             target_h = float(declared_h) if declared_h is not None else scale_rules.SIZE_CLASSES_M.get(size_class, 1.70)
             asset_path = cast_selection.resolved_asset_path(cast, "humans", role)
             imported_char = None
+            char_tint = (pal[0] if isinstance(pal, list) and pal else None) or (
+                char_tones[h_idx % len(char_tones)] if char_tones else None
+            )
             if asset_path:
                 imported_char = _import_common_or_video_glb(
-                    "characters", asset_path, episode_dir, target_h, (hx, hy, ground_z), rot_deg, pose=action
+                    "characters",
+                    asset_path,
+                    episode_dir,
+                    target_h,
+                    (hx, hy, ground_z),
+                    rot_deg,
+                    pose=action,
+                    tint_hex=char_tint,
+                    variant_seed=h_idx,
                 )
             if imported_char is not None:
                 imported_char.name = char_name
@@ -369,8 +447,10 @@ def _build_default_beat_scene(
             exterior_scale=not is_indoor,
             subject_target=(0.0, 0.0, 1.5 if is_indoor else 8.0),
         )
-    imported = safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
-    if not imported:
+    is_map = (sc.get("map_spec") or {}).get("mode") == "osm_3d"
+    imported = None if is_map else safe_bpy.load_hero_prop(beat.get("prop_name"), episode_dir, REPO_ROOT)
+    parallax_info: dict[str, object] | None = None
+    if not imported and not is_map:
         if is_indoor:
             structures.build_interior_room(location=(0.0, 0.0, 0.0))
         elif is_urban:
@@ -383,23 +463,40 @@ def _build_default_beat_scene(
         elif beat.get("visual_mode") == "cutaway_3d" or beat.get("camera_hint") in ("cutaway_reveal", "cutaway_focus"):
             cutaway.build_cutaway_assembly(palette, frame_start, frame_end)
         elif sc.get("map_spec") or "plaza" in env_type_l or "city" in env_type_l or "landmark" in env_type_l:
-            hero_h = float(sc.get("hero_height_m") or 30.0)
-            bld_pal = sc.get("building_palette") or r3d.get("building_palette") or None
-            structures.build_parametric_landmark(
-                location=(0.0, 0.0, 0.0),
-                target_height_m=hero_h,
-                palette=bld_pal,
-                art_direction=art_dir,
-            )
-            structures.build_background_dressing(art_direction=art_dir, is_urban=False)
+            hero_h = float(sc.get("hero_height_m") or 38.0)
+            if manifest.get("story_mode") == "real" and ref_parallax.resolve_reference_cutout_or_image(episode_dir, beat.get("prop_name")):
+                parallax_info = ref_parallax.build_reference_parallax_stage(
+                    episode_dir=episode_dir,
+                    prop_name=beat.get("prop_name"),
+                    target_height_m=hero_h,
+                    art_direction=art_dir,
+                    frame_start=frame_start,
+                    frame_end=frame_end,
+                    add_foreground_foliage=not bool(sc.get("foliage")),
+                )
+            if parallax_info is None:
+                bld_pal = sc.get("building_palette") or r3d.get("building_palette") or None
+                structures.build_parametric_landmark(
+                    location=(0.0, 0.0, 0.0),
+                    target_height_m=hero_h,
+                    palette=bld_pal,
+                    art_direction=art_dir,
+                    reference_profile=safe_bpy.load_proxy_spec(episode_dir, beat.get("prop_name")).get("reference_profile"),
+                )
+                structures.build_background_dressing(art_direction=art_dir, is_urban=False)
         else:
             primitives.build_orbital_hero(
                 palette, frame_start, frame_end, beat_index=int(beat.get("index", 1))
             )
 
-    expected_heights = _populate_scene_cast(scene, beat, episode_dir, frame_start, frame_end)
+    expected_heights = _populate_scene_cast(
+        scene, beat, episode_dir, frame_start, frame_end, art_direction=art_dir
+    )
 
     cam_hint = beat.get("camera_hint", "hero_low_angle")
+    parallax_mode = parallax_info is not None
+    subject_h = float(parallax_info["card_height_m"]) if parallax_info else 28.0
+    subject_w = float(parallax_info["card_width_m"]) if parallax_info else 20.0
     if is_indoor:
         cam_target = (0.0, 0.0, 1.15)
         if cam_hint not in ("eye_level_dolly", "over_shoulder"):
@@ -411,6 +508,9 @@ def _build_default_beat_scene(
         cam_target = (0.0, 0.0, 0.0)
     elif cam_hint in ("top_down_layout", "drone_descend"):
         cam_target = (0.0, -4.0, 8.0)
+    elif parallax_mode:
+        has_humans = bool(sc.get("humans"))
+        cam_target = (0.0, 2.5, subject_h * (0.33 if has_humans else 0.42))
     else:
         cam_target = (0.0, 0.0, 14.0)
 
@@ -422,6 +522,10 @@ def _build_default_beat_scene(
         target_location=cam_target,
         video_format=manifest.get("format", "short"),
         angle_offset_deg=angle_offset_deg,
+        subject_height_m=subject_h,
+        subject_width_m=subject_w,
+        map_radius_m=float((sc.get("map_spec") or {}).get("radius_m", 500)) if is_map and cam_hint == "overhead" else None,
+        parallax_mode=parallax_mode,
     )
 
     audit = scale_rules.validate_scene_scales(scene, expected_heights=expected_heights)
@@ -540,6 +644,7 @@ def main() -> None:
             import shutil as _shutil
             import subprocess as _subprocess
 
+            motion_telemetry = live_motion.collect_scene_motion(scene, frame_start, frame_end)
             seq_dir = beats_out_dir / f"_seq_beat_{b_idx:02d}"
             if seq_dir.exists():
                 _shutil.rmtree(seq_dir, ignore_errors=True)
@@ -578,6 +683,16 @@ def main() -> None:
                 str(mp4_path),
             ]
             _subprocess.run(ff_cmd, check=True)
+            telemetry_dir = episode_dir / "renders"
+            telemetry_dir.mkdir(parents=True, exist_ok=True)
+            telemetry_path = telemetry_dir / f"beat_{b_idx:02d}_motion.json"
+            with mp4_path.open("rb") as clip:
+                clip_hash = hashlib.file_digest(clip, "sha256").hexdigest()
+            motion_telemetry.update({
+                "beat": b_idx, "fps": fps, "frame_start": frame_start, "frame_end": frame_end,
+                "clip_sha256": clip_hash,
+            })
+            telemetry_path.write_text(json.dumps(motion_telemetry, indent=2), encoding="utf-8")
             _shutil.rmtree(seq_dir, ignore_errors=True)
             print(f"[blender] Encoded animated MP4 ({frame_end - frame_start + 1} frames @ {fps}fps) -> {mp4_path}")
 

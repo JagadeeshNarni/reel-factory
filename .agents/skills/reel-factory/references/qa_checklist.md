@@ -46,6 +46,10 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
     - **FAIL** if any 3D beat uses a static midpoint `.png` in final output instead of an animated `beat_XX.mp4` (`<OffthreadVideo>`).
     - **FAIL** if caption-masked `analyze_video_motion` reports either sampled pair below the configured `2.0` MAD threshold, or if two beats share duplicate scene renders.
     - **FAIL** if narration is synthesized as one flat monotone block without phrase-level prosody variation, studio EQ, ducked BGM, and subtle transition SFX.
+14. **v5.2 Reference Cinema Polish Rules (inspired by `video_1` / `video_2`):**
+    - Use **rapid dynamic shot cuts (2.5s–4.5s per visual shot)** alternating close-ups, medium action, warm torch-lit interiors, starry twilight exteriors, wide aerial towns (terracotta roofs + palms), and reflective water/cutaways.
+    - Use **clean borderless bold subtitles with a vivid rounded active-word highlight pill** (no heavy dark frosted box blocking the scene).
+    - Every twilight/night exterior uses a **starry indigo-to-horizon-amber sky** + soft bloom fog-glow around practical torches/lamps.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.

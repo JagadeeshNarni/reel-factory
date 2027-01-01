@@ -36,6 +36,8 @@ def setup_camera_rail(
     angle_offset_deg: float = 0.0,
     subject_height_m: float = 28.0,
     subject_width_m: float = 20.0,
+    map_radius_m: float | None = None,
+    parallax_mode: bool = False,
 ) -> bpy.types.Object:
     """Create a format-aware (9:16 short vs 16:9 youtube) animated camera rail with
     auto-framing bounds calculator & shot-scale rotation."""
@@ -66,6 +68,8 @@ def setup_camera_rail(
     scene.camera = cam
 
     aspect = (16.0 / 9.0) if video_format == "youtube" else (9.0 / 16.0)
+    if map_radius_m is not None and map_radius_m <= 0:
+        raise ValueError("Map radius must be positive")
     fit_dist = frame_subject_with_margin(cam_data, subject_height_m, subject_width_m, margin=0.20, aspect_w_over_h=aspect)
 
     track = cam.constraints.new(type="TRACK_TO")
@@ -81,10 +85,42 @@ def setup_camera_rail(
         t = i / max(1, steps)
         frame = int(round(frame_start + t * total))
 
-        if camera_hint == "overhead":
+        if parallax_mode:
+            # Constrained cinematic parallax (<= 10 deg horizontal arc) so foreground 3D trees/characters
+            # separate cleanly from the mid-back reference relief card without exposing card edges.
+            base_off = max(-4.0, min(4.0, angle_offset_deg * 0.1))
+            base_r = max(36.0, fit_dist * 0.78) * dist_scale
+            if camera_hint == "push_in":
+                ang_deg = base_off - 4.0 + t * 8.0
+                radius = base_r * (1.06 - t * 0.18)
+                z = 4.2 + t * 3.0
+            elif camera_hint == "pan_left":
+                ang_deg = 8.5 - t * 16.0
+                radius = base_r * (0.98 - t * 0.06)
+                z = 3.4 + t * 2.0
+            elif camera_hint == "pan_right":
+                ang_deg = -8.5 + t * 16.0
+                radius = base_r * (0.98 - t * 0.06)
+                z = 3.6 + t * 2.0
+            elif camera_hint in ("orbital_slow", "orbit_slow"):
+                ang_deg = base_off - 9.0 + t * 18.0
+                radius = base_r * (1.0 - t * 0.10)
+                z = 3.2 + math.sin(t * math.pi) * 2.4
+            else:
+                ang_deg = base_off - 6.0 + t * 12.0
+                radius = base_r * (1.02 - t * 0.12)
+                z = 3.4 + t * 2.2
+            ang_deg = max(-10.5, min(10.5, ang_deg))
+            angle = math.radians(ang_deg)
+            x = target_location[0] + math.sin(angle) * radius
+            y = target_location[1] - math.cos(angle) * radius
+        elif camera_hint == "overhead":
             x, y = target_location[0], target_location[1]
             z = target_location[2] + 400.0 - t * 80.0
-            cam_data.ortho_scale = 560.0 - t * 100.0
+            if map_radius_m is None:
+                cam_data.ortho_scale = 560.0 - t * 100.0
+            else:
+                cam_data.ortho_scale = (2.0 * map_radius_m / min(1.0, aspect)) * (1.10 - t * 0.10)
             cam_data.keyframe_insert(data_path="ortho_scale", frame=frame)
         elif camera_hint in ("top_down_layout", "aerial_top_down"):
             # High-angle bird's-eye descending reveal over high-res ortho + PBR OSM layout
@@ -121,7 +157,7 @@ def setup_camera_rail(
         elif camera_hint in ("eye_level_dolly", "over_shoulder"):
             # Intimate cinematic 3/4 eye-level dolly framing focal characters / street / props
             angle = math.radians((-22.0 if camera_hint == "eye_level_dolly" else 30.0) + angle_offset_deg + t * 24.0)
-            radius = (8.8 - t * 1.4) * dist_scale
+            radius = ((11.5 if camera_hint == "eye_level_dolly" else 8.8) - t * 1.4) * dist_scale
             x = target_location[0] + math.sin(angle) * radius
             y = target_location[1] - math.cos(angle) * radius
             z = 2.4 - t * 0.25
