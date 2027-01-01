@@ -632,6 +632,19 @@ def generate_art_direction(
             ),
         )
 
+    # Enforce Mid-Tone Saturation & Albedo Guardrail: ban chalky near-white dominant_60 unless explicitly requested
+    allow_white = any(k in (spec.visual_treatment or "").lower() for k in ("snow", "ice", "marble", "minimalist white", "glacier"))
+    if not allow_white and spec.palette.dominant_60:
+        if _relative_luminance(spec.palette.dominant_60) > 0.78:
+            h, s, v = colorsys.rgb_to_hsv(*[c / 255.0 for c in _hex_to_rgb(spec.palette.dominant_60)])
+            rich_dom = _hsv_to_hex(h, max(0.32, s + 0.14), min(0.66, v - 0.18))
+            spec = spec.model_copy(update={"palette": spec.palette.model_copy(update={"dominant_60": rich_dom, "primary": rich_dom})})
+    # Clamp bright-daylight exposure so sunlit surfaces stay richly saturated and never bleach white
+    if spec.render_3d.sun_elevation_deg > 18.0:
+        clamped_exp = max(-0.35, min(-0.15, spec.render_3d.exposure))
+        if clamped_exp != spec.render_3d.exposure:
+            spec = spec.model_copy(update={"render_3d": spec.render_3d.model_copy(update={"exposure": clamped_exp})})
+
     min_fg_delta = float(
         (guardrails.get("visibility") or {}).get("min_figure_ground_luminance_delta", 0.25)
     )

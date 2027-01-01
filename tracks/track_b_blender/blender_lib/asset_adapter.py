@@ -179,6 +179,16 @@ def adapt_imported_asset(
     if tint_hex:
         report["tinted_materials"] = _apply_subtle_cloth_tint(imported_objs, tint_hex)
 
+    # Post-pose world-bbox ground snap: strictly verify upright min_z == ground_z (zero floor clipping!)
+    if root_obj is not None:
+        meshes = [o for o in [root_obj, *root_obj.children_recursive] if o.type == "MESH"]
+        bbox = scale_rules.compute_world_bbox(meshes)
+        if bbox is not None:
+            min_v, _ = bbox
+            if abs(min_v.z) > 0.02 and abs(root_obj.location.z - min_v.z) > 0.02:
+                root_obj.location.z += (root_obj.location.z - min_v.z)
+                bpy.context.view_layer.update()
+
     if is_character and root_obj is not None:
         ok, ratio, msg = check_no_tpose(root_obj)
         report["tpose_check_passed"] = ok

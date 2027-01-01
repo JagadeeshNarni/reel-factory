@@ -259,6 +259,33 @@ def fetch_ground_ortho(
     return out_png
 
 
+EARTH_RADIUS_M = 6_378_137.0
+
+
+def latlon_to_mercator(lat: float, lon: float) -> tuple[float, float]:
+    """Unified EPSG:3857 Web Mercator projection (meters)."""
+    clamped_lat = max(-85.0511, min(85.0511, lat))
+    x = math.radians(lon) * EARTH_RADIUS_M
+    y = math.log(math.tan(math.pi * 0.25 + math.radians(clamped_lat) * 0.5)) * EARTH_RADIUS_M
+    return x, y
+
+
+def mercator_to_pixel(
+    mx: float,
+    my: float,
+    min_x: float,
+    max_x: float,
+    min_y: float,
+    max_y: float,
+    img_w: int,
+    img_h: int,
+) -> tuple[float, float]:
+    """Project EPSG:3857 meters to exact stitched pixel (x_px, y_px) against recorded tile bounds."""
+    px = ((mx - min_x) / max(1e-6, max_x - min_x)) * img_w
+    py = ((max_y - my) / max(1e-6, max_y - min_y)) * img_h
+    return round(px, 2), round(py, 2)
+
+
 def _latlon_to_tile_xy(lat: float, lon: float, zoom: int) -> tuple[float, float]:
     lat_rad = math.radians(max(-85.0, min(85.0, lat)))
     n = 2.0 ** zoom
@@ -353,12 +380,21 @@ def build_route_map(
         min(lats), max(lats), min(lons), max(lons), basemap_path, zoom=zoom
     )
 
+    # Exact EPSG:3857 Mercator bounds matching the stitched tile grid (0..img_w, 0..img_h)
+    world_span = 2.0 * math.pi * EARTH_RADIUS_M
+    n = 2.0 ** zoom
+    merc_min_x = (x0 / n) * world_span - world_span * 0.5
+    merc_max_x = (x1 / n) * world_span - world_span * 0.5
+    merc_max_y = world_span * 0.5 - (y0 / n) * world_span
+    merc_min_y = world_span * 0.5 - (y1 / n) * world_span
+
     waypoints: list[RouteWaypoint] = []
     for idx, (name, lat, lon) in enumerate(coords):
-        tx, ty = _latlon_to_tile_xy(lat, lon, zoom)
-        # Normalized 0..1000 SVG coordinate space matching basemap aspect
-        nx = ((tx - x0) / max(1e-6, (x1 - x0))) * 1000.0
-        ny = ((ty - y0) / max(1e-6, (y1 - y0))) * 1000.0
+        mx, my = latlon_to_mercator(lat, lon)
+        px, py = mercator_to_pixel(mx, my, merc_min_x, merc_max_x, merc_min_y, merc_max_y, img_w, img_h)
+        # Store normalized 0..1000 matching image pixel space 1:1 (exact aspect recorded in map_manifest.json)
+        nx = (px / max(1, img_w)) * 1000.0
+        ny = (py / max(1, img_h)) * 1000.0
         waypoints.append(
             RouteWaypoint(
                 name=name,
@@ -369,6 +405,24 @@ def build_route_map(
                 era_label=f"STOP {idx + 1}",
             )
         )
+
+    map_manifest = {
+        "mode": "route_2d",
+        "crs": "EPSG:3857",
+        "zoom": zoom,
+        "image_width_px": img_w,
+        "image_height_px": img_h,
+        "mercator_bounds": {
+            "min_x": round(merc_min_x, 2),
+            "max_x": round(merc_max_x, 2),
+            "min_y": round(merc_min_y, 2),
+            "max_y": round(merc_max_y, 2),
+        },
+        "basemap_image": "maps/route_basemap.png",
+        "route_title": route_title,
+        "waypoints": [wp.model_dump() for wp in waypoints],
+    }
+    (maps_dir / "map_manifest.json").write_text(json.dumps(map_manifest, indent=2), encoding="utf-8")
 
     spec = MapSpec(
         mode="route_2d",

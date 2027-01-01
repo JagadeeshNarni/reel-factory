@@ -25,7 +25,7 @@ def _make_realistic_fire_material(name: str = "RealisticFireMat", emission_stren
     mix_sh = nt.nodes.new("ShaderNodeMixShader")
     transp = nt.nodes.new("ShaderNodeBsdfTransparent")
     emis = nt.nodes.new("ShaderNodeEmission")
-    emis.inputs["Strength"].default_value = emission_strength
+    emis.inputs["Strength"].default_value = min(4.2, max(2.8, emission_strength * 0.72))
 
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
@@ -46,12 +46,13 @@ def _make_realistic_fire_material(name: str = "RealisticFireMat", emission_stren
     math_fres.operation = "ADD"
 
     ramp = nt.nodes.new("ShaderNodeValToRGB")
-    ramp.color_ramp.elements[0].position = 0.12
-    ramp.color_ramp.elements[0].color = safe_bpy.hex_to_rgba("#FFAA11")
-    mid = ramp.color_ramp.elements.new(0.48)
-    mid.color = safe_bpy.hex_to_rgba("#FF4D00")
-    ramp.color_ramp.elements[-1].position = 0.85
-    ramp.color_ramp.elements[-1].color = safe_bpy.hex_to_rgba("#991100")
+    # Strict real combustion hues (ZERO pink/magenta AgX shift!)
+    ramp.color_ramp.elements[0].position = 0.10
+    ramp.color_ramp.elements[0].color = safe_bpy.hex_to_rgba("#FFCC22")
+    mid = ramp.color_ramp.elements.new(0.46)
+    mid.color = safe_bpy.hex_to_rgba("#FF5500")
+    ramp.color_ramp.elements[-1].position = 0.86
+    ramp.color_ramp.elements[-1].color = safe_bpy.hex_to_rgba("#B82500")
 
     alpha_ramp = nt.nodes.new("ShaderNodeValToRGB")
     alpha_ramp.color_ramp.elements[0].position = 0.15

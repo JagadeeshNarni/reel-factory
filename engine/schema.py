@@ -29,6 +29,15 @@ def twitter_weighted_length(text: str) -> int:
 VideoFormat = Literal["short", "youtube"]
 EndingMode = Literal["auto", "follow", "next_part", "youtube_cta"]
 BeatRole = Literal["hook", "reveal_bridge", "body", "outro_cta"]
+BeatEmotion = Literal[
+    "curious_hook",
+    "excited",
+    "suspense",
+    "dramatic_reveal",
+    "warm_storyteller",
+    "urgent_cliffhanger",
+    "energetic_cta",
+]
 SeriesApprovalStatus = Literal[
     "planned",
     "part1_awaiting_confirmation",
@@ -287,6 +296,7 @@ class Beat(BaseModel):
     palette_override: dict[str, str] | None = None
     visual_override: BeatVisualOverride | None = None
     allow_dark_silhouette: bool = False
+    emotion: BeatEmotion = "warm_storyteller"
     puppet_pose: dict[str, Any] | None = None
     svg_icon: str | None = None
     render_track: Literal["track_a_2d", "track_b_3d"] | None = None

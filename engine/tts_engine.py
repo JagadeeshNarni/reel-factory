@@ -90,6 +90,62 @@ def _synth_kokoro_onnx(
     sf.write(str(out_wav), samples, sample_rate, subtype="PCM_16")
 
 
+# v5.0 Per-Beat Dynamic Emotion Prosody Map for Sarvam Bulbul API
+EMOTION_PROSODY: dict[str, dict[str, float]] = {
+    "curious_hook": {"pace": 1.08, "pitch": 0.06, "temperature": 0.80, "loudness": 1.15},
+    "excited": {"pace": 1.14, "pitch": 0.10, "temperature": 0.85, "loudness": 1.20},
+    "energetic_cta": {"pace": 1.14, "pitch": 0.10, "temperature": 0.85, "loudness": 1.20},
+    "suspense": {"pace": 0.96, "pitch": -0.04, "temperature": 0.75, "loudness": 1.10},
+    "dramatic_reveal": {"pace": 0.96, "pitch": -0.04, "temperature": 0.75, "loudness": 1.10},
+    "urgent_cliffhanger": {"pace": 1.10, "pitch": 0.08, "temperature": 0.82, "loudness": 1.18},
+    "warm_storyteller": {"pace": 1.04, "pitch": 0.02, "temperature": 0.75, "loudness": 1.10},
+}
+
+
+def resolve_sarvam_speaker(
+    requested_voice: str,
+    sarvam_lang: str,
+    api_key: str,
+    api_url: str,
+    model: str = "bulbul:v3",
+    test_text: str = "Hello.",
+) -> tuple[str, str]:
+    """Validate requested speaker against live Sarvam API; on HTTP 400 parse valid speakers
+    and auto-pick the closest matching persona containing `requested_voice`."""
+    headers = {"api-subscription-key": api_key, "Content-Type": "application/json"}
+    req_l = requested_voice.lower().strip()
+    models_to_try = [model] + ([m for m in ("bulbul:v4-flash", "bulbul:v3", "bulbul:v2") if m != model])
+
+    last_detail = ""
+    for mod in models_to_try:
+        payload = {
+            "inputs": [test_text],
+            "target_language_code": sarvam_lang,
+            "speaker": req_l,
+            "model": mod,
+            "pace": 1.05,
+            "enable_preprocessing": True,
+        }
+        resp = requests.post(api_url, headers=headers, json=payload, timeout=30)
+        if resp.status_code == 200:
+            return req_l, mod
+        last_detail = resp.text[:600]
+        if resp.status_code == 400:
+            # Parse valid speaker names from error message and prefer persona containing requested voice
+            import re as _re
+
+            found = _re.findall(r"[a-z][a-z0-9_]{2,}", resp.text.lower())
+            matching = [s for s in found if req_l in s]
+            for cand in matching:
+                p2 = {**payload, "speaker": cand}
+                r2 = requests.post(api_url, headers=headers, json=p2, timeout=30)
+                if r2.status_code == 200:
+                    return cand, mod
+    raise RuntimeError(
+        f"Sarvam speaker '{requested_voice}' ({sarvam_lang}) rejected across {models_to_try}: {last_detail}"
+    )
+
+
 @register_provider("sarvam")
 def _synth_sarvam(
     text: str,
@@ -97,6 +153,7 @@ def _synth_sarvam(
     voice: str,
     language: str,
     voices_cfg: dict[str, Any],
+    emotion: str = "warm_storyteller",
 ) -> None:
     backend_cfg = voices_cfg["backends"]["sarvam"]
     api_key = os.getenv(backend_cfg.get("env_key", "SARVAM_API_KEY"), "").strip()
@@ -121,15 +178,16 @@ def _synth_sarvam(
             "SARVAM_API_KEY is required for Sarvam TTS backend. Set it in .env."
         )
 
-    pace = float(lang_cfg.get("pace", backend_cfg.get("default_pace", 1.05)))
-    loudness = float(backend_cfg.get("default_loudness", 1.15))
+    prosody = EMOTION_PROSODY.get(emotion, EMOTION_PROSODY["warm_storyteller"])
     payload = {
         "inputs": [text],
         "target_language_code": lang_cfg.get("sarvam_lang", "te-IN"),
         "speaker": voice,
         "model": backend_cfg.get("model", "bulbul:v3"),
-        "pace": pace,
-        "loudness": loudness,
+        "pace": prosody["pace"],
+        "pitch": prosody["pitch"],
+        "temperature": prosody["temperature"],
+        "loudness": prosody["loudness"],
         "enable_preprocessing": True,
     }
     resp = requests.post(
@@ -138,6 +196,24 @@ def _synth_sarvam(
         json=payload,
         timeout=60,
     )
+    if resp.status_code == 400:
+        # Retry with auto-resolved valid speaker/model without unsupported keys
+        resolved_spk, resolved_mod = resolve_sarvam_speaker(
+            voice,
+            lang_cfg.get("sarvam_lang", "te-IN"),
+            api_key,
+            backend_cfg["api_url"],
+            model=backend_cfg.get("model", "bulbul:v3"),
+            test_text=text[:40] or "Hello.",
+        )
+        payload["speaker"] = resolved_spk
+        payload["model"] = resolved_mod
+        resp = requests.post(
+            backend_cfg["api_url"],
+            headers={"api-subscription-key": api_key, "Content-Type": "application/json"},
+            json=payload,
+            timeout=60,
+        )
     resp.raise_for_status()
     data = resp.json()
     audio_b64 = data["audios"][0]

@@ -7,6 +7,25 @@ import math
 import bpy
 
 
+def frame_subject_with_margin(
+    cam_data: bpy.types.Camera,
+    subject_height_m: float,
+    subject_width_m: float,
+    margin: float = 0.18,
+    aspect_w_over_h: float = 9.0 / 16.0,
+) -> float:
+    """Compute exact camera distance from subject bounding box + lens FOV so the entire
+    hero subject fits cleanly with >= 15-18% headroom and side breathing room."""
+    sensor_h = float(cam_data.sensor_width) / max(0.1, aspect_w_over_h)
+    vfov = 2.0 * math.atan(sensor_h / (2.0 * max(12.0, float(cam_data.lens))))
+    hfov = 2.0 * math.atan(float(cam_data.sensor_width) / (2.0 * max(12.0, float(cam_data.lens))))
+    eff_h = max(1.0, subject_height_m) * (1.0 + margin * 2.0)
+    eff_w = max(1.0, subject_width_m) * (1.0 + margin * 2.0)
+    d_v = (eff_h * 0.5) / max(0.08, math.tan(vfov * 0.5))
+    d_h = (eff_w * 0.5) / max(0.08, math.tan(hfov * 0.5))
+    return round(max(d_v, d_h), 2)
+
+
 def setup_camera_rail(
     scene: bpy.types.Scene,
     camera_hint: str,
@@ -15,22 +34,37 @@ def setup_camera_rail(
     target_location: tuple[float, float, float] = (0.0, 0.0, 0.25),
     video_format: str = "short",
     angle_offset_deg: float = 0.0,
+    subject_height_m: float = 28.0,
+    subject_width_m: float = 20.0,
 ) -> bpy.types.Object:
-    """Create a format-aware (9:16 short vs 16:9 youtube) camera tracking target_location."""
+    """Create a format-aware (9:16 short vs 16:9 youtube) animated camera rail with
+    auto-framing bounds calculator & shot-scale rotation."""
     target = bpy.data.objects.new("CameraTarget", None)
     target.location = target_location
     scene.collection.objects.link(target)
 
     cam_data = bpy.data.cameras.new("MainCamera_Data")
-    cam_data.lens = 35.0 if video_format == "youtube" else 38.0
+    lens_map = {
+        "wide_establishing": 30.0 if video_format == "short" else 28.0,
+        "aerial_top_down": 32.0,
+        "top_down_layout": 32.0,
+        "medium_action": 44.0,
+        "eye_level_dolly": 42.0,
+        "over_shoulder": 45.0,
+        "close_detail": 62.0,
+    }
+    cam_data.lens = lens_map.get(camera_hint, 35.0 if video_format == "youtube" else 34.0)
     cam_data.clip_start = 0.1
-    cam_data.clip_end = 1200.0
+    cam_data.clip_end = 1600.0
     cam_data.dof.use_dof = True
     cam_data.dof.focus_object = target
-    cam_data.dof.aperture_fstop = 4.5 if camera_hint in ("top_down_layout", "drone_descend") else 2.8
+    cam_data.dof.aperture_fstop = 4.5 if camera_hint in ("top_down_layout", "aerial_top_down", "drone_descend") else 3.2
     cam = bpy.data.objects.new("MainCamera", cam_data)
     scene.collection.objects.link(cam)
     scene.camera = cam
+
+    aspect = (16.0 / 9.0) if video_format == "youtube" else (9.0 / 16.0)
+    fit_dist = frame_subject_with_margin(cam_data, subject_height_m, subject_width_m, margin=0.20, aspect_w_over_h=aspect)
 
     track = cam.constraints.new(type="TRACK_TO")
     track.target = target
@@ -45,13 +79,32 @@ def setup_camera_rail(
         t = i / max(1, steps)
         frame = int(round(frame_start + t * total))
 
-        if camera_hint == "top_down_layout":
-            # High-angle bird's-eye sweeping over satellite ortho + color-varied OSM layout + focal landmark
-            angle = math.radians(-20.0 + angle_offset_deg + t * 38.0)
-            radius = 78.0 * dist_scale
+        if camera_hint in ("top_down_layout", "aerial_top_down"):
+            # High-angle bird's-eye descending reveal over high-res ortho + PBR OSM layout
+            angle = math.radians(-18.0 + angle_offset_deg + t * 32.0)
+            radius = (86.0 - t * 18.0) * dist_scale
             x = math.sin(angle) * radius
             y = -math.cos(angle) * radius
-            z = 86.0 - t * 12.0
+            z = 92.0 - t * 20.0
+        elif camera_hint == "wide_establishing":
+            # Auto-framed full subject + sky + surrounding world with >= 18% headroom
+            angle = math.radians(18.0 + angle_offset_deg + t * 20.0)
+            radius = max(42.0, fit_dist) * (1.04 - t * 0.08)
+            x = math.sin(angle) * radius
+            y = -math.cos(angle) * radius
+            z = max(5.0, subject_height_m * 0.16) + t * 2.5
+        elif camera_hint == "medium_action":
+            angle = math.radians(-20.0 + angle_offset_deg + t * 26.0)
+            radius = (9.0 - t * 1.4) * dist_scale
+            x = target_location[0] + math.sin(angle) * radius
+            y = target_location[1] - math.cos(angle) * radius
+            z = 2.2 - t * 0.2
+        elif camera_hint == "close_detail":
+            angle = math.radians(14.0 + angle_offset_deg + t * 18.0)
+            radius = (5.2 - t * 0.9) * dist_scale
+            x = target_location[0] + math.sin(angle) * radius
+            y = target_location[1] - math.cos(angle) * radius
+            z = target_location[2] + 0.35 - t * 0.15
         elif camera_hint == "drone_descend":
             angle = math.radians(-22.0 + angle_offset_deg + t * 40.0)
             radius = (84.0 - t * 40.0) * dist_scale
@@ -71,12 +124,12 @@ def setup_camera_rail(
             y = -11.5 + t * 2.8
             z = 2.55 + t * 0.25
         elif camera_hint in ("hero_low_angle", "low_angle_hero"):
-            # BAN dead-center 0 deg mugshot: true 20-32 deg 3/4 heroic angle revealing two building faces & raking shadows
-            angle = math.radians(20.0 + angle_offset_deg + t * 14.0)
-            radius = 44.0 * dist_scale
+            # Auto-framed 20-32 deg 3/4 heroic low angle so spires/rooftops NEVER crop!
+            angle = math.radians(20.0 + angle_offset_deg + t * 18.0)
+            radius = max(44.0, fit_dist) * (1.03 - t * 0.08)
             x = math.sin(angle) * radius
             y = -math.cos(angle) * radius
-            z = 4.2 + t * 2.0
+            z = max(4.2, subject_height_m * 0.14) + t * 2.2
         elif camera_hint == "aerial_city_reveal":
             angle = math.radians(24.0 + angle_offset_deg + t * 32.0)
             radius = (72.0 - t * 16.0) * dist_scale

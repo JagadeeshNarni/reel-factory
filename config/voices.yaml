@@ -13,7 +13,7 @@ backends:
     description: Sarvam AI Bulbul v3/v4-flash TTS API for natural Indic storytelling
     api_url: https://api.sarvam.ai/text-to-speech
     env_key: SARVAM_API_KEY
-    model: bulbul:v3
+    model: bulbul:v4-flash
     sample_rate: 22050
     default_pace: 1.05
     default_loudness: 1.15
@@ -55,53 +55,52 @@ backends:
       is locked)
 languages:
   en:
-    backend: kokoro_onnx
-    default_voice: am_adam
-    locked: false
-    pace: 1.04
-    voices:
-      narrator_male: am_adam
-      narrator_female: af_heart
-      storyteller: am_adam
-    kokoro_lang: en-us
+    backend: sarvam
+    fallback_backend: kokoro_onnx
+    default_voice: girish_en_documentary
+    fallback_voice: am_adam
+    locked: true
+    pace: 1.06
+    sarvam_lang: en-IN
+    chirp_locale: en-IN
     whisperx_lang: en
   en-in:
     backend: sarvam
     fallback_backend: kokoro_onnx
-    default_voice: advait
+    default_voice: girish_en_documentary
     fallback_voice: af_heart
-    locked: false
-    pace: 1.05
+    locked: true
+    pace: 1.06
     sarvam_lang: en-IN
     chirp_locale: en-IN
     whisperx_lang: en
   te:
     backend: sarvam
     fallback_backend: edge_tts
-    default_voice: advait
+    default_voice: chiranjeevi_te_stories
     fallback_voice: te-IN-MohanNeural
-    locked: false
-    pace: 1.05
+    locked: true
+    pace: 1.06
     sarvam_lang: te-IN
     chirp_locale: te-IN
     whisperx_lang: te
   ta:
     backend: sarvam
     fallback_backend: edge_tts
-    default_voice: advait
+    default_voice: gokul_ta_narration
     fallback_voice: ta-IN-ValluvarNeural
-    locked: false
-    pace: 1.05
+    locked: true
+    pace: 1.06
     sarvam_lang: ta-IN
     chirp_locale: ta-IN
     whisperx_lang: ta
   hi:
     backend: sarvam
     fallback_backend: edge_tts
-    default_voice: advait
+    default_voice: girish_hi_devotional
     fallback_voice: hi-IN-MadhurNeural
-    locked: false
-    pace: 1.05
+    locked: true
+    pace: 1.06
     sarvam_lang: hi-IN
     chirp_locale: hi-IN
     whisperx_lang: hi

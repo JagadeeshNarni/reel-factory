@@ -36,6 +36,7 @@ tracks/track_a_remotion/public/active_episode/*
 # Models, caches, environments, and build outputs
 models/
 .cache/
+.remotion/
 .venv/
 node_modules/
 __pycache__/
@@ -45,3 +46,4 @@ tracks/track_a_remotion/out/
 tracks/track_a_remotion/build/
 .DS_Store
 Thumbs.db
+.remotion

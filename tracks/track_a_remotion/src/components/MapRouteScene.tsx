@@ -53,13 +53,20 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
             : 'contrast(1.08) brightness(0.90)';
 
   const waypoints = mapSpec.waypoints || [];
+  // Smooth Catmull-Rom / quadratic spline connecting ALL waypoints accurately
   const pathD = waypoints
-    .map((wp, idx) => `${idx === 0 ? 'M' : 'L'} ${wp.x} ${wp.y}`)
+    .map((wp, idx) => {
+      if (idx === 0) return `M ${wp.x} ${wp.y}`;
+      const prev = waypoints[idx - 1];
+      const mx = (prev.x + wp.x) * 0.5;
+      const my = (prev.y + wp.y) * 0.5;
+      return `Q ${mx} ${my}, ${wp.x} ${wp.y}`;
+    })
     .join(' ');
 
   return (
     <AbsoluteFill style={{backgroundColor: palette.background, overflow: 'hidden'}}>
-      {/* Real basemap styled dynamically by art_direction.map_style */}
+      {/* Exact aspect-locked basemap + SVG overlay container so pins NEVER drift from cities */}
       <div
         style={{
           position: 'absolute',
@@ -74,7 +81,7 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
             style={{
               width: '100%',
               height: '100%',
-              objectFit: 'cover',
+              objectFit: 'fill',
               filter: tileFilter,
             }}
           />
@@ -82,7 +89,7 @@ export const MapRouteScene: React.FC<MapRouteSceneProps> = ({
 
         <svg
           viewBox="0 0 1000 1000"
-          preserveAspectRatio="xMidYMid slice"
+          preserveAspectRatio="none"
           style={{position: 'absolute', inset: 0, width: '100%', height: '100%'}}
         >
           <defs>
