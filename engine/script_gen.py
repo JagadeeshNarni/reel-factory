@@ -48,21 +48,43 @@ def resolve_ending_mode(brief: StoryBrief) -> str:
     return "youtube_cta" if brief.format == "youtube" else "follow"
 
 
-def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
-    """Validate casual spoken dialogue, cold-open hook, no em-dashes, and format/series outro CTA."""
+def analyze_dialogue_quality(beats: list[Beat], brief: StoryBrief) -> dict[str, object]:
+    """Return quantitative readability & spoken-storytelling metrics plus lint issues."""
     cfg = load_yaml("dialogue_style.yaml")
     lang = brief.language.split("-")[0].lower()
     banned_phrases = cfg.get("banned_textbook_phrases", {}).get(lang, [])
+    replacements = cfg.get("preferred_casual_replacements", {}).get(lang, {})
     banned_artifacts = cfg.get("banned_caption_artifacts", ["—", "--"])
+    banned_written = cfg.get("banned_written_punctuation", [";", "(", ")"])
     banned_openers = cfg.get("opening_banned_prefixes", {}).get(lang, [])
-    max_avg_words = float(cfg.get("max_avg_sentence_words", 14.0))
+    max_avg_words = float(cfg.get("max_avg_sentence_words", 10.5))
+    max_single_words = int(cfg.get("max_single_sentence_words", 16))
+    max_commas = int(cfg.get("max_commas_per_sentence", 2))
+    max_hook_words = int(cfg.get("max_hook_words", 18))
+    min_energy_punct = int(cfg.get("min_energy_punctuation_count", 2))
+    max_beat_words = int(
+        cfg.get("max_words_per_beat_youtube", 45)
+        if brief.format == "youtube"
+        else cfg.get("max_words_per_beat", 26)
+    )
 
     issues: list[str] = []
     all_sentences: list[str] = []
+    beat_word_counts: dict[int, int] = {}
+    energy_punct_count = 0
+    prev_opener = ""
 
     for beat in beats:
         text = beat.narration.strip()
         lower = text.lower()
+        words = text.split()
+        beat_word_counts[beat.index] = len(words)
+
+        if len(words) > max_beat_words:
+            issues.append(
+                f"Beat {beat.index}: has {len(words)} words (max {max_beat_words} for {brief.format}). "
+                "Trim or split into punchier spoken lines."
+            )
 
         for art in banned_artifacts:
             if art in text:
@@ -70,22 +92,65 @@ def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
                     f"Beat {beat.index}: contains banned caption artifact {art!r}. Replace with natural pause or period."
                 )
 
+        for wp in banned_written:
+            if wp in text:
+                issues.append(
+                    f"Beat {beat.index}: contains written-only punctuation {wp!r}. Rewrite as spoken sentences."
+                )
+
         for phrase in banned_phrases:
             if phrase.lower() in lower:
+                hint = replacements.get(phrase) or replacements.get(phrase.lower())
+                suffix = f" Try: {hint}." if hint else f" Rewrite in casual spoken {lang}."
                 issues.append(
-                    f"Beat {beat.index}: formal/textbook phrase {phrase!r} detected. Rewrite in casual spoken {lang}."
+                    f"Beat {beat.index}: formal/textbook phrase {phrase!r} detected.{suffix}"
                 )
+
+        # Count expressive vocal punctuation (?, !, ...)
+        energy_punct_count += len(re.findall(r"\?!|[?!]|\.{3}|…", text))
 
         # Split sentences on . ! ? … ।
         sents = [s.strip() for s in re.split(r"[.!?…।]+", text) if s.strip()]
+        for sent in sents:
+            sw = len(sent.split())
+            if sw > max_single_words:
+                issues.append(
+                    f"Beat {beat.index}: sentence has {sw} words (max {max_single_words}). "
+                    "Split into two short spoken punches."
+                )
+            comma_count = sent.count(",")
+            if comma_count > max_commas:
+                issues.append(
+                    f"Beat {beat.index}: sentence has {comma_count} commas (max {max_commas}). "
+                    "Break comma-chained clauses into separate short sentences."
+                )
         all_sentences.extend(sents)
 
-    if all_sentences:
-        avg_words = sum(len(s.split()) for s in all_sentences) / len(all_sentences)
-        if avg_words > max_avg_words:
+        # Flag repetitive 2-word openers across consecutive beats
+        opener = " ".join(words[:2]).lower().strip(".,!?…\"'") if len(words) >= 2 else ""
+        if opener and opener == prev_opener:
             issues.append(
-                f"Average sentence length is {avg_words:.1f} words (max {max_avg_words:.1f}). Break into shorter punchy sentences."
+                f"Beat {beat.index}: repeats the exact opening words {opener!r} from the previous beat. Vary the phrasing."
             )
+        prev_opener = opener
+
+    avg_words = (
+        sum(len(s.split()) for s in all_sentences) / len(all_sentences)
+        if all_sentences
+        else 0.0
+    )
+    max_sent_len = max((len(s.split()) for s in all_sentences), default=0)
+
+    if all_sentences and avg_words > max_avg_words:
+        issues.append(
+            f"Average sentence length is {avg_words:.1f} words (max {max_avg_words:.1f}). Break into shorter punchy sentences."
+        )
+
+    if len(beats) >= 3 and energy_punct_count < min_energy_punct:
+        issues.append(
+            f"Story feels flat ({energy_punct_count} expressive pause/question/exclamation marks; min {min_energy_punct}). "
+            "Use natural '?', '!', or '...' to create spoken rhythm."
+        )
 
     # Cold-open Beat 1 check
     if beats:
@@ -101,6 +166,10 @@ def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
             issues.append(
                 "Beat 1 (hook): opens directly with the bare topic name. Hold the reveal for Beat 2 (reveal_bridge)."
             )
+        if len(b1.narration.split()) > max_hook_words:
+            issues.append(
+                f"Beat 1 (hook): has {len(b1.narration.split())} words (max {max_hook_words}). Keep the opening hook snappy."
+            )
 
     # Outro CTA check on final beat
     if beats:
@@ -109,7 +178,6 @@ def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
         req_map = cfg.get("outro_required_keywords", {}).get(ending, {})
         keywords = req_map.get(lang) or req_map.get("en", [])
         if ending == "youtube_cta":
-            # Require at least 2 of like/share/comment/subscribe (or Telugu/Hindi/Tamil equivalents)
             hits = sum(1 for kw in keywords if kw.lower() in last_lower)
             if hits < 2:
                 issues.append(
@@ -120,7 +188,20 @@ def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
                 f"Beat {beats[-1].index} (outro_cta): missing required '{ending}' CTA keyword ({keywords})."
             )
 
-    return issues
+    return {
+        "passed": len(issues) == 0,
+        "issue_count": len(issues),
+        "avg_sentence_words": round(avg_words, 2),
+        "max_sentence_words": max_sent_len,
+        "beat_word_counts": beat_word_counts,
+        "energy_punctuation_count": energy_punct_count,
+        "issues": issues,
+    }
+
+
+def lint_dialogue(beats: list[Beat], brief: StoryBrief) -> list[str]:
+    """Validate casual spoken dialogue, cold-open hook, no em-dashes, and format/series outro CTA."""
+    return analyze_dialogue_quality(beats, brief)["issues"]  # type: ignore[return-value]
 
 
 def _build_default_beats(brief: StoryBrief) -> list[Beat]:

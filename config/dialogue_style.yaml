@@ -1,26 +1,58 @@
 # Casual Spoken Storyteller Dialogue Rules & Linter Configuration
+# 100% topic-agnostic: universal spoken vs. formal/textbook guardrails per language.
 voice_persona: "Casual Storyteller"
-max_avg_sentence_words: 14.0
+
+# Tight spoken-word pacing limits (designed for natural breath & reel retention, NOT essay reading)
+max_avg_sentence_words: 10.5
+max_single_sentence_words: 16
+max_words_per_beat: 26
+max_words_per_beat_youtube: 45
+max_commas_per_sentence: 2
+max_hook_words: 18
+min_energy_punctuation_count: 2
+
 banned_caption_artifacts:
   - "—"
   - "--"
+
+banned_written_punctuation:
+  - ";"
+  - "("
+  - ")"
 
 opening_banned_prefixes:
   en:
     - "today we are going to"
     - "today we will talk about"
     - "in this video we will"
+    - "in this story we will"
     - "welcome back to"
+    - "let us look at"
+    - "let's look at"
+    - "did you know that"
     - "historically,"
+    - "once upon a time"
+    - "long ago,"
   te:
     - "ఈరోజు మనం"
     - "ఈ వీడియోలో మనం"
+    - "ఈ కథలో మనం"
     - "చారిత్రకంగా"
+    - "పూర్వకాలంలో"
+    - "ఒకానొక సమయంలో"
+    - "మనం తెలుసుకుందాం"
+    - "మీకు తెలుసా ఈ రోజు"
   hi:
     - "आज हम बात करेंगे"
     - "इस वीडियो में हम"
+    - "इस कहानी में हम"
+    - "बहुत समय पहले"
+    - "ऐतिहासिक रूप से"
   ta:
     - "இன்று நாம் பார்க்கப்போகிறோம்"
+    - "இந்த வீடியோவில் நாம்"
+    - "பழங்காலத்தில்"
+    - "வரலாற்று ரீதியாக"
 
 banned_textbook_phrases:
   te:
@@ -39,6 +71,26 @@ banned_textbook_phrases:
     - "వక్షస్థలాలు"
     - "యోధురాలై"
     - "బయలుదేరింది"
+    - "యొక్క"
+    - "కావున"
+    - "తద్వారా"
+    - "అనంతరం"
+    - "అనబడు"
+    - "అనగా"
+    - "చేయబడింది"
+    - "చెప్పబడింది"
+    - "నిర్మించబడింది"
+    - "కలిగి ఉంది"
+    - "కలిగి ఉన్న"
+    - "ప్రసిద్ధి చెందింది"
+    - "దీనివలన"
+    - "అయినప్పటికీ"
+    - "పూర్వకాలంలో"
+    - "ఒకానొక"
+    - "సందర్భంగా"
+    - "తెలుసుకుందాం"
+    - "విశేషంగా"
+    - "ప్రారంభమైంది"
   en:
     - "delve into"
     - "testament to"
@@ -48,13 +100,80 @@ banned_textbook_phrases:
     - "in conclusion"
     - "today we are going to explore"
     - "have you ever visited"
+    - "it is important to note"
+    - "in order to"
+    - "subsequently"
+    - "nevertheless"
+    - "therefore"
+    - "utilize"
+    - "commenced"
+    - "throughout history"
+    - "legend has it"
+    - "nested in"
+    - "situated in"
   hi:
     - "इसके अलावा"
     - "निष्कर्ष के तौर पर"
     - "आज हम जानेंगे"
+    - "तत्पश्चात"
+    - "इस कारण से"
+    - "ऐसा कहा जाता है कि"
+    - "परिणामस्वरूप"
+    - "यद्यपि"
+    - "तथापि"
+    - "अतः"
+    - "एवं"
   ta:
     - "மேலும்"
     - "முடிவாக"
+    - "இன்று நாம் பார்க்கப்போகிறோம்"
+    - "அதன் பிறகு"
+    - "ஆகவே"
+    - "என்பது குறிப்பிடத்தக்கது"
+    - "புராணத்தின் படி"
+    - "மற்றும்"
+
+preferred_casual_replacements:
+  te:
+    "మరియు": "ఇంకా / అంతేకాదు / split into two sentences"
+    "చేయగా": "చేయగానే / చేశాక"
+    "ఉండటంతో": "ఉన్నాయి... అందుకే / ఉండబట్టి"
+    "అనంతరం": "ఆ తర్వాత / వెంటనే"
+    "తద్వారా": "దానివల్ల / అందుకే"
+    "కావున": "అందుకే"
+    "దీనివలన": "దీనివల్ల"
+    "అయినప్పటికీ": "కానీ / అయినా"
+    "కలిగి ఉంది": "ఉంది"
+    "ప్రారంభమైంది": "మొదలైంది"
+    "బయలుదేరింది": "వెళ్ళింది / కదిలింది"
+    "నిర్మించబడింది": "కట్టారు"
+    "చేయబడింది": "చేశారు"
+    "చెప్పబడింది": "చెప్తారు"
+    "యొక్క": "drop it or use natural suffix (-కి / -లో)"
+    "పూర్వకాలంలో": "చాలా ఏళ్ల క్రితం / ఆ రోజుల్లో"
+    "తెలుసుకుందాం": "చూద్దాం రండి / చెప్తా వినండి"
+  en:
+    "moreover": "plus / on top of that"
+    "furthermore": "and even wilder"
+    "subsequently": "right after that"
+    "nevertheless": "still / even then"
+    "therefore": "so"
+    "utilize": "use"
+    "commenced": "started"
+    "in order to": "to"
+    "in conclusion": "so here's the bottom line"
+    "delve into": "dig into / check out"
+    "legend has it": "the story goes"
+  hi:
+    "इसके अलावा": "ऊपर से / और सुनो"
+    "तत्पश्चात": "उसके तुरंत बाद"
+    "परिणामस्वरूप": "नतीजा? / इसीलिए"
+    "अतः": "इसीलिए"
+    "एवं": "और"
+  ta:
+    "மேலும்": "அதோட / இன்னொரு விஷயம்"
+    "ஆகவே": "அதனால"
+    "மற்றும்": "இன்னும் / break into two sentences"
 
 outro_required_keywords:
   follow:
@@ -71,4 +190,4 @@ outro_required_keywords:
     en: ["like", "share", "comment", "subscribe"]
     te: ["లైక్", "షేర్", "కామెంట్", "సబ్‌స్క్రైబ్", "సబ్స్క్రైబ్", "like", "subscribe"]
     hi: ["लाइक", "शेयर", "कमेंट", "सब्सक्राइब", "like", "subscribe"]
-    ta: ["லைக்", "ஷேர்", "கமெண்ட்", "சப்ஸ்கிரைப்", "like", "subscribe"]
+    ta: ["லைக்", "ஷేர்", "கமெண்ட்", "சப்ஸ்கிரைப்", "like", "subscribe"]

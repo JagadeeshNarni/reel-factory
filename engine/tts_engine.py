@@ -105,7 +105,19 @@ def split_into_expressive_phrases(text: str) -> list[tuple[str, str]]:
     """Split a beat into short punchy phrases tagged with delivery energy."""
     import re as _re
 
-    chunks = [c.strip() for c in _re.split(r"(?<=[.!?…])\s+|\.\.\.\s*", text.strip()) if c.strip()]
+    raw_chunks = [
+        c.strip()
+        for c in _re.split(r"(?<=[.!?…।])\s+|\.\.\.\s*", text.strip())
+        if c.strip()
+    ]
+    # Break overly long single clauses (>11 words with a comma) into natural breath chunks
+    chunks: list[str] = []
+    for ch in raw_chunks:
+        if len(ch.split()) > 11 and "," in ch:
+            sub = [p.strip() for p in ch.split(",") if p.strip()]
+            chunks.extend(sub)
+        else:
+            chunks.append(ch)
     if not chunks:
         return [(text.strip(), "build_up")]
     out: list[tuple[str, str]] = []
@@ -439,12 +451,22 @@ def generate_audio(
             phrase_cfg = voices_cfg["backends"]["edge_tts"]["phrase_prosody"]
             phrases = split_into_expressive_phrases(beat.narration)
             first_text, first_style = phrases[0]
-            phrases[0] = (first_text, {
-                "curious_hook": "hook_punch", "suspense": "suspense_slow",
-                "dramatic_reveal": "shock_twist", "excited": "excited_action",
-                "urgent_cliffhanger": "cta_punch", "energetic_cta": "cta_punch",
-                "warm_storyteller": "warm_storyteller",
-            }.get(beat.emotion, first_style))
+            # Apply beat-level emotion to declarative opening statements;
+            # never crush an explicit exclamation ('!') or question ('?') into suspense_slow.
+            if not first_text.endswith(("!", "?")):
+                phrases[0] = (first_text, {
+                    "curious_hook": "hook_punch", "suspense": "suspense_slow",
+                    "dramatic_reveal": "shock_twist", "excited": "excited_action",
+                    "urgent_cliffhanger": "cta_punch", "energetic_cta": "cta_punch",
+                    "warm_storyteller": "warm_storyteller",
+                }.get(beat.emotion, first_style))
+            elif beat.emotion != "suspense":
+                phrases[0] = (first_text, {
+                    "curious_hook": "hook_punch",
+                    "dramatic_reveal": "shock_twist", "excited": "excited_action",
+                    "urgent_cliffhanger": "cta_punch", "energetic_cta": "cta_punch",
+                    "warm_storyteller": "warm_storyteller",
+                }.get(beat.emotion, first_style))
             for index, (text, style) in enumerate(phrases):
                 settings = phrase_cfg[style]
                 next_is_twist = index + 1 < len(phrases) and phrases[index + 1][1] == "shock_twist"

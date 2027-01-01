@@ -292,13 +292,23 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[script] Generated {len(spec.beats)} beats (dialogue lint passed) for {args.id}")
 
     elif args.command == "lint":
+        from engine.script_gen import analyze_dialogue_quality
+
         brief = load_story_brief(args.id)
         beats = load_beats(args.id)
-        issues = lint_dialogue(beats, brief)
-        if issues:
-            print(f"[lint] FAILED ({len(issues)} issue(s)):\n" + "\n".join(f"  - {i}" for i in issues))
+        report = analyze_dialogue_quality(beats, brief)
+        metrics = (
+            f"avg_sent={report['avg_sentence_words']}w, "
+            f"max_sent={report['max_sentence_words']}w, "
+            f"energy_punct={report['energy_punctuation_count']}"
+        )
+        if report["issues"]:
+            print(
+                f"[lint] FAILED ({len(report['issues'])} issue(s), {metrics}):\n"
+                + "\n".join(f"  - {i}" for i in report["issues"])
+            )
             return 2
-        print(f"[lint] PASSED: {args.id} complies with Casual Storyteller & format rules.")
+        print(f"[lint] PASSED: {args.id} complies with Casual Storyteller & format rules ({metrics}).")
 
     elif args.command == "route":
         dec = route_episode(episode_id=args.id, requested_track=args.track)
