@@ -60,6 +60,56 @@ def generate_subtle_ambient_pad(
     return out_wav
 
 
+def make_whoosh_sfx(duration_sec: float = 0.35, sample_rate: int = 24000, gain_db: float = -18.0) -> np.ndarray:
+    """Soft noise-sweep transition whoosh SFX for scene cuts."""
+    n = max(1, int(duration_sec * sample_rate))
+    t = np.linspace(0.0, 1.0, n, endpoint=False, dtype=np.float32)
+    rng = np.random.default_rng(7)
+    noise = rng.normal(0.0, 1.0, n).astype(np.float32)
+    env = np.sin(np.pi * t) ** 1.8
+    # Simple moving-average smooth sweep
+    kernel = np.ones(11, dtype=np.float32) / 11.0
+    smooth = np.convolve(noise, kernel, mode="same")
+    return smooth * env * float(10.0 ** (gain_db / 20.0))
+
+
+def make_riser_sfx(duration_sec: float = 0.75, sample_rate: int = 24000, gain_db: float = -19.0) -> np.ndarray:
+    """Subtle low-frequency cinematic riser right before shock_twist reveals."""
+    n = max(1, int(duration_sec * sample_rate))
+    t = np.linspace(0.0, duration_sec, n, endpoint=False, dtype=np.float32)
+    freq = np.linspace(55.0, 180.0, n, dtype=np.float32)
+    phase = 2.0 * np.pi * np.cumsum(freq) / float(sample_rate)
+    env = (t / max(1e-4, duration_sec)) ** 2.2
+    fade_out = max(1, int(0.06 * sample_rate))
+    env[-fade_out:] *= np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
+    return np.sin(phase).astype(np.float32) * env * float(10.0 ** (gain_db / 20.0))
+
+
+def apply_studio_voice_eq(in_wav: Path, out_wav: Path) -> Path:
+    """Apply subtle creator-mic presence EQ (80Hz highpass + 3kHz lift) via FFmpeg,
+    falling back gracefully to numpy peak/RMS leveling when using Remotion's stripped ffmpeg."""
+    import subprocess
+    from engine.utils import resolve_ffmpeg
+
+    cmd = [
+        resolve_ffmpeg(), "-y", "-loglevel", "error",
+        "-i", str(in_wav),
+        "-af", "highpass=f=80,equalizer=f=3000:t=q:w=1.2:g=2.5,loudnorm=I=-14:TP=-1.5:LRA=11",
+        str(out_wav),
+    ]
+    res = subprocess.run(cmd, capture_output=True, check=False)
+    if res.returncode == 0 and out_wav.is_file():
+        return out_wav
+    # Clean numpy RMS leveling fallback (targets ~ -16 dBFS speech RMS, peak-capped at -1 dBFS)
+    data, sr = sf.read(str(in_wav), dtype="float32")
+    rms = float(np.sqrt(np.mean(data ** 2))) if len(data) else 0.0
+    if rms > 1e-5:
+        gain = min(4.0, 0.16 / rms)
+        data = np.clip(data * gain, -0.89, 0.89).astype(np.float32)
+    sf.write(str(out_wav), data, sr, subtype="PCM_16")
+    return out_wav
+
+
 def mix_voice_with_bgm(
     voice_wav: Path,
     out_wav: Path,

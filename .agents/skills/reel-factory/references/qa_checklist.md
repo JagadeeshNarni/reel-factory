@@ -42,6 +42,10 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
     - **FAIL** if any route map pin falls outside its exact EPSG:3857 Web Mercator pixel coordinate (`> 2px` error) or lands in the ocean.
     - **FAIL** if any character lies sideways/clips below `Z=0` or fails `width <= 0.55 * height`.
     - **FAIL** if `SARVAM_API_KEY` is set and TTS silently falls back to robotic Edge-TTS instead of Sarvam per-beat emotion prosody (`te: chiranjeevi`, `en/hi: girish`, `ta: gokul`).
+13. **v5.1 Live-Motion, Zero-Duplicate & Expressive Phrase Audio Rules:**
+    - **FAIL** if any 3D beat uses a static midpoint `.png` in final output instead of an animated `beat_XX.mp4` (`<OffthreadVideo>`).
+    - **FAIL** if `analyze_video_motion` reports `min_mad < 1.5` (frozen slideshow) or if two beats share duplicate scene renders.
+    - **FAIL** if narration is synthesized as one flat monotone block without phrase-level prosody variation, studio EQ, ducked BGM, and subtle transition SFX.
 
 ## Remediation
 Fix any failing beat and run `python -m engine.cli rebuild --id <id> --beat <num>`, then re-inspect `qa_contact_sheet.png`.

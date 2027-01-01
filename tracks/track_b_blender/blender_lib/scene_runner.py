@@ -31,6 +31,7 @@ from blender_lib import (
     cutaway,
     environment,
     lighting,
+    live_motion,
     materials,
     osm_layout,
     primitives,
@@ -251,9 +252,10 @@ def _populate_scene_cast(
                 )
             if imported_char is not None:
                 imported_char.name = char_name
+                live_motion.apply_live_character_motion(imported_char, action=action, frame_start=frame_start, frame_end=frame_end, variant_seed=h_idx)
                 print(f"[scene_runner] Loaded & adapted character GLB: {char_name}")
             else:
-                cast_builders.build_human_figure(
+                char_objs = cast_builders.build_human_figure(
                     name=char_name,
                     role=role,
                     pose=pose,
@@ -267,6 +269,8 @@ def _populate_scene_cast(
                     held_item=held,
                     palette=pal,
                 )
+                if char_objs:
+                    live_motion.apply_live_character_motion(char_objs[0], action=action, frame_start=frame_start, frame_end=frame_end, variant_seed=h_idx)
             if declared_h is not None:
                 expected_heights[char_name] = float(declared_h)
             h_idx += 1
@@ -300,14 +304,17 @@ def _populate_scene_cast(
             "foliage", tree_q, episode_dir, target_h, (tx, ty, ground_z), t_idx * 47.0
         )
         if imported_tree is not None:
+            live_motion.apply_wind_sway(imported_tree, frame_start=frame_start, frame_end=frame_end, strength_deg=2.6, seed=t_idx)
             print(f"[scene_runner] Loaded real foliage GLB: query={tree_q}")
         else:
-            cast_builders.build_foliage_tree(
+            t_objs = cast_builders.build_foliage_tree(
                 name=f"Tree_{f_kind}_{t_idx:02d}",
                 kind=f_kind,
                 location=(tx, ty, ground_z),
                 scale=1.05 + (t_idx % 2) * 0.16,
             )
+            if t_objs:
+                live_motion.apply_wind_sway(t_objs[0], frame_start=frame_start, frame_end=frame_end, strength_deg=2.8, seed=t_idx)
 
     # 5. Data-driven story props (from beat.scene_cast.props)
     for p_idx, prop_key in enumerate(sc.get("props") or []):
@@ -328,6 +335,7 @@ def _populate_scene_cast(
             frame_start=frame_start,
             frame_end=frame_end,
         )
+        live_motion.apply_fire_flicker_motion(scene, frame_start=frame_start, frame_end=frame_end)
     if any("water" in v for v in vfx_list):
         vfx.create_water(location=(16.5, -18.0, ground_z + 0.04), size_xy=(12.0, 9.0))
     if any("glow" in v or "aura" in v for v in vfx_list):
@@ -569,10 +577,50 @@ def main() -> None:
             bpy.ops.render.render(write_still=True)
             print(f"[blender] Rendered still -> {still_path}")
         else:
-            mp4_path = beats_out_dir / f"beat_{b_idx:02d}.mp4"
-            _configure_mp4_output(scene, mp4_path)
+            # v5.1 Crash-Proof PNG Sequence -> FFmpeg H.264 MP4 (never crashes Blender's internal FFmpeg writer!)
+            import shutil as _shutil
+            import subprocess as _subprocess
+
+            seq_dir = beats_out_dir / f"_seq_beat_{b_idx:02d}"
+            if seq_dir.exists():
+                _shutil.rmtree(seq_dir, ignore_errors=True)
+            seq_dir.mkdir(parents=True, exist_ok=True)
+            img = scene.render.image_settings
+            if hasattr(img, "media_type"):
+                try:
+                    img.media_type = "IMAGE"
+                except Exception:
+                    pass
+            img.file_format = "PNG"
+            scene.render.filepath = str(seq_dir / "frame_")
             bpy.ops.render.render(animation=True)
-            print(f"[blender] Rendered animation -> {mp4_path}")
+
+            mp4_path = beats_out_dir / f"beat_{b_idx:02d}.mp4"
+            ff_exe = _shutil.which("ffmpeg")
+            if not ff_exe:
+                for cand in (
+                    REPO_ROOT / ".venv" / "Scripts" / "ffmpeg.exe",
+                    REPO_ROOT / "tracks" / "track_a_remotion" / "node_modules" / "@remotion" / "compositor-win32-x64-msvc" / "ffmpeg.exe",
+                ):
+                    if cand.is_file():
+                        ff_exe = str(cand)
+                        break
+            if not ff_exe:
+                try:
+                    import imageio_ffmpeg
+                    ff_exe = imageio_ffmpeg.get_ffmpeg_exe()
+                except Exception:
+                    ff_exe = "ffmpeg"
+            ff_cmd = [
+                ff_exe, "-y", "-loglevel", "error",
+                "-framerate", str(fps),
+                "-i", str(seq_dir / "frame_%04d.png"),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart",
+                str(mp4_path),
+            ]
+            _subprocess.run(ff_cmd, check=True)
+            _shutil.rmtree(seq_dir, ignore_errors=True)
+            print(f"[blender] Encoded animated MP4 ({frame_end - frame_start + 1} frames @ {fps}fps) -> {mp4_path}")
 
 
 if __name__ == "__main__":

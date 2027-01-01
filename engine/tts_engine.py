@@ -90,6 +90,40 @@ def _synth_kokoro_onnx(
     sf.write(str(out_wav), samples, sample_rate, subtype="PCM_16")
 
 
+# v5.1 Phrase-Level Dynamic Prosody Map (never synthesize one flat monotone block!)
+PHRASE_PROSODY: dict[str, dict[str, float]] = {
+    "hook_punch": {"pace": 1.14, "temperature": 1.02, "pause_after_s": 0.20},
+    "curious_question": {"pace": 1.06, "temperature": 0.96, "pause_after_s": 0.28},
+    "build_up": {"pace": 1.04, "temperature": 0.82, "pause_after_s": 0.16},
+    "suspense_slow": {"pace": 0.91, "temperature": 0.66, "pause_after_s": 0.42},
+    "shock_twist": {"pace": 1.13, "temperature": 1.08, "pause_after_s": 0.22},
+    "excited_action": {"pace": 1.15, "temperature": 1.02, "pause_after_s": 0.16},
+    "warm_close": {"pace": 1.02, "temperature": 0.78, "pause_after_s": 0.18},
+    "cta_punch": {"pace": 1.16, "temperature": 1.05, "pause_after_s": 0.12},
+}
+
+
+def split_into_expressive_phrases(text: str) -> list[tuple[str, str]]:
+    """Split a beat into short punchy phrases tagged with delivery energy."""
+    import re as _re
+
+    chunks = [c.strip() for c in _re.split(r"(?<=[.!?…])\s+|\.\.\.\s*", text.strip()) if c.strip()]
+    if not chunks:
+        return [(text.strip(), "build_up")]
+    out: list[tuple[str, str]] = []
+    for i, ch in enumerate(chunks):
+        if ch.endswith("?!") or ch.endswith("?"):
+            tag = "curious_question"
+        elif ch.endswith("!"):
+            tag = "shock_twist" if i > 0 else "hook_punch"
+        elif i == 0 and len(chunks) >= 2:
+            tag = "suspense_slow" if "..." in text else "hook_punch"
+        else:
+            tag = "build_up"
+        out.append((ch, tag))
+    return out
+
+
 # v5.0 Per-Beat Dynamic Emotion Prosody Map for Sarvam Bulbul API
 EMOTION_PROSODY: dict[str, dict[str, float]] = {
     "curious_hook": {"pace": 1.08, "pitch": 0.06, "temperature": 0.80, "loudness": 1.15},
@@ -179,17 +213,20 @@ def _synth_sarvam(
         )
 
     prosody = EMOTION_PROSODY.get(emotion, EMOTION_PROSODY["warm_storyteller"])
-    payload = {
+    active_model = backend_cfg.get("model", "bulbul:v4-flash")
+    payload: dict[str, Any] = {
         "inputs": [text],
         "target_language_code": lang_cfg.get("sarvam_lang", "te-IN"),
         "speaker": voice,
-        "model": backend_cfg.get("model", "bulbul:v3"),
+        "model": active_model,
         "pace": prosody["pace"],
-        "pitch": prosody["pitch"],
         "temperature": prosody["temperature"],
-        "loudness": prosody["loudness"],
         "enable_preprocessing": True,
     }
+    # Only include pitch/loudness on models that support them (bulbul:v3 drops them)
+    if "v3" not in active_model:
+        payload["pitch"] = prosody["pitch"]
+        payload["loudness"] = prosody["loudness"]
     resp = requests.post(
         backend_cfg["api_url"],
         headers={"api-subscription-key": api_key, "Content-Type": "application/json"},

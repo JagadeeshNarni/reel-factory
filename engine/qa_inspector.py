@@ -94,6 +94,58 @@ def audit_anti_primitive_rules(manifest) -> list[str]:
     return flags
 
 
+def analyze_video_motion(mp4_path: Path, min_mad: float = 1.5) -> dict[str, object]:
+    """v5.1 Pixel-Motion QA Gate: sample frames at 10%, 50%, 90% and compute mean absolute pixel difference (MAD).
+    HARD-FAILS if MAD < min_mad (static frozen slideshow)."""
+    import subprocess
+    import tempfile
+    import numpy as np
+    from engine.utils import resolve_ffmpeg
+
+    if not mp4_path.is_file():
+        return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "missing mp4"}
+
+    ff_exe = resolve_ffmpeg()
+    ffprobe_exe = str(Path(ff_exe).with_name("ffprobe.exe")) if Path(ff_exe).with_name("ffprobe.exe").is_file() else "ffprobe"
+    probe = subprocess.run(
+        [ffprobe_exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(mp4_path)],
+        capture_output=True, text=True, check=False,
+    )
+    try:
+        dur = max(0.2, float(probe.stdout.strip()))
+    except Exception:
+        dur = 1.0
+
+    arrays: list[np.ndarray] = []
+    with tempfile.TemporaryDirectory() as td:
+        for idx, frac in enumerate((0.10, 0.50, 0.90)):
+            out_png = Path(td) / f"f_{idx}.png"
+            ts = max(0.0, min(dur - 0.05, dur * frac))
+            subprocess.run(
+                [ff_exe, "-y", "-loglevel", "error", "-ss", f"{ts:.3f}", "-i", str(mp4_path), "-frames:v", "1", str(out_png)],
+                check=False,
+            )
+            if out_png.is_file():
+                with Image.open(out_png) as im:
+                    arrays.append(np.asarray(im.convert("RGB").resize((240, 240)), dtype=np.float32))
+
+    if len(arrays) < 3:
+        return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "insufficient frames"}
+
+    mad_12 = float(np.mean(np.abs(arrays[0] - arrays[1])))
+    mad_23 = float(np.mean(np.abs(arrays[1] - arrays[2])))
+    min_pair = min(mad_12, mad_23)
+    passed = min_pair >= min_mad
+    return {
+        "video": str(mp4_path),
+        "mad_10_50": round(mad_12, 2),
+        "mad_50_90": round(mad_23, 2),
+        "min_mad": round(min_pair, 2),
+        "passed": passed,
+        "flag": None if passed else f"frozen/static beat (min_mad={min_pair:.2f} < {min_mad})",
+    }
+
+
 def analyze_frame_visibility(
     image_path: Path,
     allow_dark_silhouette: bool = False,
