@@ -392,6 +392,11 @@ def generate_script(
         raw_beats = json.loads(Path(beats_json_path).read_text(encoding="utf-8"))
         beats = [Beat.model_validate(b) for b in raw_beats]
     else:
+        if brief.language.split("-")[0].lower() != "en":
+            raise ValueError(
+                f"The built-in narration template is English, not {brief.language!r}. "
+                "Provide authored, sourced narration with --beats-json."
+            )
         beats = _build_default_beats(brief)
 
     if not skip_lint:

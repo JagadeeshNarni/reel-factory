@@ -1,4 +1,4 @@
-"""Word-level alignment via WhisperX (int8, CPU fallback, proportional fallback) -> captions.json + subtitles.srt."""
+"""Word-level alignment via WhisperX -> captions.json + subtitles.srt."""
 
 from __future__ import annotations
 
@@ -105,69 +105,36 @@ def _run_whisperx(
 ) -> list[CaptionToken]:
     """Run WhisperX with compute_type=int8, explicit language, and automatic CPU fallback.
 
-    For non-English languages (e.g. Telugu/Tamil/Hindi), runs forced alignment directly
-    against ground-truth beat narration so Whisper never drifts into the wrong script.
+    Align the ground-truth narration in every language rather than transcribing it.
     """
     import torch
     import whisperx
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    compute_type = "int8"
     audio = _load_audio_16k_mono(audio_path)
 
-    if language != "en":
-        beats = load_beats(episode_id)
-        aligned_segments: list[dict[str, Any]] = [
-            {
-                "text": b.narration.strip(),
-                "start": float(b.start_sec),
-                "end": float(b.end_sec),
-            }
-            for b in beats
-            if b.narration.strip()
-        ]
-    else:
-        try:
-            model = whisperx.load_model(
-                "base",
-                device=device,
-                compute_type=compute_type,
-                language=language,
-            )
-        except Exception as exc:
-            if device != "cpu":
-                print(f"[align] CUDA load failed ({exc}); falling back to CPU int8.")
-                device = "cpu"
-                model = whisperx.load_model(
-                    "base",
-                    device="cpu",
-                    compute_type="int8",
-                    language=language,
-                )
-            else:
-                raise
-        result: dict[str, Any] = model.transcribe(audio, batch_size=4, language=language)
-        aligned_segments = result.get("segments", [])
-
-    try:
-        align_model, metadata = whisperx.load_align_model(
-            language_code=language, device=device
-        )
-        aligned = whisperx.align(
-            aligned_segments,
-            align_model,
-            metadata,
-            audio,
-            device,
-            return_char_alignments=False,
-        )
-        aligned_segments = aligned.get("segments", aligned_segments)
-    except Exception as exc:
-        print(
-            f"[align] Regional alignment model unavailable for '{language}' ({exc}); "
-            "falling back to segment-level proportional timing."
-        )
-        return []
+    beats = load_beats(episode_id)
+    aligned_segments: list[dict[str, Any]] = [
+        {
+            "text": b.narration.strip(),
+            "start": float(b.start_sec),
+            "end": float(b.end_sec),
+        }
+        for b in beats
+        if b.narration.strip()
+    ]
+    align_model, metadata = whisperx.load_align_model(
+        language_code=language, device=device
+    )
+    aligned = whisperx.align(
+        aligned_segments,
+        align_model,
+        metadata,
+        audio,
+        device,
+        return_char_alignments=False,
+    )
+    aligned_segments = aligned.get("segments", [])
 
     tokens: list[CaptionToken] = []
     first = True
@@ -195,6 +162,12 @@ def _run_whisperx(
             )
             first = False
 
+    expected = " ".join(_sanitize_caption_text(b.narration) for b in beats).split()
+    actual = "".join(t.text for t in tokens).split()
+    if actual != expected:
+        raise RuntimeError(
+            "WhisperX did not align every script word exactly; refusing incomplete captions."
+        )
     return tokens
 
 
@@ -212,20 +185,14 @@ def align_episode(episode_id: str, force_proportional: bool = False) -> list[Cap
     lang_cfg = voices_cfg["languages"].get(brief.language, voices_cfg["languages"]["en"])
     wx_lang = lang_cfg.get("whisperx_lang", "en")
 
-    tokens: list[CaptionToken] = []
-    method = "proportional"
-
-    if not force_proportional:
-        try:
-            tokens = _run_whisperx(audio_path, wx_lang, episode_id)
-            if tokens:
-                method = "whisperx"
-        except Exception as exc:
-            print(f"[align] WhisperX alignment fallback triggered: {exc}")
-
-    if not tokens:
+    if force_proportional:
         tokens = _proportional_fallback(episode_id)
         method = "proportional"
+    else:
+        tokens = _run_whisperx(audio_path, wx_lang, episode_id)
+        if not tokens:
+            raise RuntimeError("WhisperX returned no aligned words; captions were not written.")
+        method = "whisperx"
 
     captions_path = ep_dir / "captions.json"
     captions_path.write_text(

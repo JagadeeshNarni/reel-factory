@@ -192,22 +192,7 @@ def _synth_sarvam(
     backend_cfg = voices_cfg["backends"]["sarvam"]
     api_key = os.getenv(backend_cfg.get("env_key", "SARVAM_API_KEY"), "").strip()
     lang_cfg = voices_cfg["languages"].get(language, {})
-    is_locked = bool(lang_cfg.get("locked", False))
-
     if not api_key:
-        if is_locked:
-            raise RuntimeError(
-                f"Voice for '{language}' is LOCKED to sarvam/{voice}, but SARVAM_API_KEY is not set in .env. "
-                "Refusing silent fallback to robotic Edge-TTS."
-            )
-        fallback = lang_cfg.get("fallback_backend")
-        if fallback and fallback in PROVIDER_REGISTRY:
-            fb_voice = lang_cfg.get("fallback_voice", "af_heart")
-            print(
-                f"[tts] SARVAM_API_KEY not set; falling back to {fallback} ({fb_voice})."
-            )
-            PROVIDER_REGISTRY[fallback](text, out_wav, fb_voice, language, voices_cfg)
-            return
         raise RuntimeError(
             "SARVAM_API_KEY is required for Sarvam TTS backend. Set it in .env."
         )
@@ -421,6 +406,40 @@ def _find_optional_sfx(cue: str | None) -> Path | None:
     return None
 
 
+def _resolve_episode_voice(
+    language: str,
+    voices_cfg: dict[str, Any],
+    backend_override: str | None = None,
+    voice_override: str | None = None,
+) -> tuple[str, str, str | None]:
+    lang_cfg = voices_cfg["languages"].get(language, voices_cfg["languages"]["en"])
+    if lang_cfg.get("locked", False):
+        backend = lang_cfg["backend"]
+        voice = lang_cfg["default_voice"]
+    else:
+        backend = (
+            backend_override
+            or os.getenv("DEFAULT_TTS_BACKEND", "").strip()
+            or lang_cfg.get("backend")
+            or voices_cfg.get("default_backend", "kokoro_onnx")
+        )
+        voice = voice_override or lang_cfg.get("default_voice", "am_adam")
+
+    reason = None
+    if backend == "sarvam":
+        env_key = voices_cfg["backends"]["sarvam"].get("env_key", "SARVAM_API_KEY")
+        if not os.getenv(env_key, "").strip():
+            backend = lang_cfg.get("fallback_backend")
+            voice = lang_cfg.get("fallback_voice")
+            if not backend or not voice:
+                raise RuntimeError(f"{env_key} is missing and no language fallback is configured for {language!r}.")
+            reason = f"{env_key} is missing"
+            print(f"[tts] {reason}; using configured fallback {backend}/{voice}.")
+    if backend not in PROVIDER_REGISTRY:
+        raise ValueError(f"Unknown TTS backend {backend!r}. Available: {list(PROVIDER_REGISTRY)}")
+    return backend, voice, reason
+
+
 def generate_audio(
     episode_id: str,
     backend_override: str | None = None,
@@ -432,26 +451,10 @@ def generate_audio(
     ep_dir = ensure_episode_workspace(episode_id)
     voices_cfg = load_yaml("voices.yaml")
 
-    lang_cfg = voices_cfg["languages"].get(
-        brief.language, voices_cfg["languages"]["en"]
+    backend, voice, fallback_reason = _resolve_episode_voice(
+        brief.language, voices_cfg, backend_override, voice_override
     )
-    if lang_cfg.get("locked", False):
-        backend = lang_cfg["backend"]
-        voice = lang_cfg["default_voice"]
-        print(f"[tts] Using PERMANENTLY LOCKED voice for '{brief.language}': {backend}/{voice}")
-    else:
-        backend = (
-            backend_override
-            or os.getenv("DEFAULT_TTS_BACKEND", "").strip()
-            or lang_cfg.get("backend")
-            or voices_cfg.get("default_backend", "kokoro_onnx")
-        )
-        voice = voice_override or lang_cfg.get("default_voice", "am_adam")
-
-    if backend not in PROVIDER_REGISTRY:
-        raise ValueError(
-            f"Unknown TTS backend {backend!r}. Available: {list(PROVIDER_REGISTRY)}"
-        )
+    print(f"[tts] Episode voice for '{brief.language}': {backend}/{voice}")
 
     provider = PROVIDER_REGISTRY[backend]
     beat_wavs: list[Path] = []
@@ -581,6 +584,7 @@ def generate_audio(
     meta = {
         "tts_backend": backend,
         "voice": voice,
+        "fallback_reason": fallback_reason,
         "duration_seconds": round(duration, 3),
         "assets_used": sorted(set(assets_used)),
     }

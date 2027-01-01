@@ -44,7 +44,7 @@ Run `python -m engine.cli qa --id <id>` and visually inspect `qa_contact_sheet.p
     - **FAIL** if `SARVAM_API_KEY` is set and TTS silently falls back to robotic Edge-TTS instead of Sarvam per-beat emotion prosody (`te: chiranjeevi`, `en/hi: girish`, `ta: gokul`).
 13. **v5.1 Live-Motion, Zero-Duplicate & Expressive Phrase Audio Rules:**
     - **FAIL** if any 3D beat uses a static midpoint `.png` in final output instead of an animated `beat_XX.mp4` (`<OffthreadVideo>`).
-    - **FAIL** if `analyze_video_motion` reports `min_mad < 1.5` (frozen slideshow) or if two beats share duplicate scene renders.
+    - **FAIL** if caption-masked `analyze_video_motion` reports either sampled pair below the configured `2.0` MAD threshold, or if two beats share duplicate scene renders.
     - **FAIL** if narration is synthesized as one flat monotone block without phrase-level prosody variation, studio EQ, ducked BGM, and subtle transition SFX.
 
 ## Remediation

@@ -11,7 +11,7 @@ import requests
 from PIL import Image, ImageDraw
 
 from engine.schema import MapSpec, RouteWaypoint
-from engine.utils import ensure_episode_workspace
+from engine.utils import ensure_episode_workspace, load_yaml
 
 USER_AGENT = "reel-factory/4.0 (https://github.com/JagadeeshNarni/ai-agent; educational video pipeline)"
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
@@ -172,10 +172,7 @@ def fetch_osm_layout(
         f"(buildings={len(buildings)}, roads={len(roads)}, water={len(water_bodies)})"
     )
     # Also fetch matching top-down satellite/imagery ortho map for Blender ground draping
-    try:
-        fetch_ground_ortho(episode_id, place_name, lat=lat, lon=lon, radius_m=radius_m)
-    except Exception as exc:
-        print(f"[map_builder] Ortho imagery note: {exc}")
+    fetch_ground_ortho(episode_id, place_name, lat=lat, lon=lon, radius_m=radius_m)
     return out_path
 
 
@@ -200,11 +197,14 @@ def fetch_ground_ortho(
         lat, lon = geocode_place(place_name)
 
     cx, cy = _latlon_to_tile_xy(lat, lon, zoom)
-    half_tiles = 2  # 5x5 grid = 1280x1280 crisp ortho
+    grid_tiles = int(load_yaml("visual_guardrails.yaml")["map"]["satellite_grid_tiles"])
+    if grid_tiles <= 0 or grid_tiles % 2:
+        raise ValueError("map.satellite_grid_tiles must be a positive even number")
+    half_tiles = grid_tiles // 2
     x0 = int(math.floor(cx)) - half_tiles
     y0 = int(math.floor(cy)) - half_tiles
-    x1 = x0 + half_tiles * 2
-    y1 = y0 + half_tiles * 2
+    x1 = x0 + half_tiles * 2 - 1
+    y1 = y0 + half_tiles * 2 - 1
     cols = x1 - x0 + 1
     rows = y1 - y0 + 1
 
@@ -214,20 +214,15 @@ def fetch_ground_ortho(
 
     for tx in range(x0, x1 + 1):
         for ty in range(y0, y1 + 1):
-            urls = [
-                f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{zoom}/{ty}/{tx}",
-                f"https://a.tile.opentopomap.org/{zoom}/{tx}/{ty}.png",
-            ]
-            for url in urls:
-                try:
-                    resp = requests.get(url, headers=headers, timeout=15)
-                    if resp.status_code == 200 and len(resp.content) > 1500:
-                        tile = Image.open(BytesIO(resp.content)).convert("RGB")
-                        canvas.paste(tile, ((tx - x0) * 256, (ty - y0) * 256))
-                        fetched += 1
-                        break
-                except Exception:
-                    continue
+            url = f"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{zoom}/{ty}/{tx}"
+            resp = requests.get(url, headers=headers, timeout=15)
+            resp.raise_for_status()
+            with Image.open(BytesIO(resp.content)) as source:
+                tile = source.convert("RGB")
+            if tile.size != (256, 256):
+                raise ValueError(f"Unexpected satellite tile dimensions {tile.size} for {zoom}/{ty}/{tx}")
+            canvas.paste(tile, ((tx - x0) * 256, (ty - y0) * 256))
+            fetched += 1
 
     out_png = maps_dir / "ground_ortho.png"
     canvas.save(out_png)

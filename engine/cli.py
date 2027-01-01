@@ -98,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audio = sub.add_parser("audio", help="Synthesize narration and mix master_audio.wav (-14 LUFS)")
     p_audio.add_argument("--id", required=True)
-    p_audio.add_argument("--backend", default=None)
+    p_audio.add_argument("--backend", default=None, help="Override an unlocked voice; locked Sarvam voices use their configured fallback only when the key is missing")
     p_audio.add_argument("--voice", default=None)
 
     p_align = sub.add_parser("align", help="Run WhisperX alignment -> captions.json + subtitles.srt")
@@ -223,7 +223,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     vp_aud.add_argument("--text", required=True)
 
-    vp_lock = v_sub.add_parser("lock", help="Permanently lock ONE voice in config/voices.yaml (blocks silent Edge-TTS fallback)")
+    vp_lock = v_sub.add_parser("lock", help="Lock a voice; missing Sarvam keys use the configured logged language fallback")
     vp_lock.add_argument("--language", "--lang", dest="language", required=True)
     vp_lock.add_argument(
         "--provider",

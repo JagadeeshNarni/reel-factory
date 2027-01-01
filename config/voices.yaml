@@ -51,8 +51,7 @@ backends:
     description: Pluggable external / Kaggle TTS worker command hook
     env_cmd: KAGGLE_TTS_HOOK_CMD
   edge_tts:
-    description: Explicit fallback ONLY (never silently selected when a language voice
-      is locked)
+    description: Logged language-specific fallback when the Sarvam key is missing
 languages:
   en:
     backend: sarvam

@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from engine.stager import build_manifest, run_blender_scene, sync_to_active_episode
-from engine.utils import REMOTION_DIR, ensure_episode_workspace, load_yaml, run_cmd
+from engine.utils import REMOTION_DIR, ensure_episode_workspace, load_yaml, probe_media_duration, run_cmd
 
 
 def _npx_executable() -> str:
@@ -94,7 +94,9 @@ def audit_anti_primitive_rules(manifest) -> list[str]:
     return flags
 
 
-def analyze_video_motion(mp4_path: Path, min_mad: float = 1.5) -> dict[str, object]:
+def analyze_video_motion(
+    mp4_path: Path, min_mad: float | None = None, video_format: str = "short"
+) -> dict[str, object]:
     """v5.1 Pixel-Motion QA Gate: sample frames at 10%, 50%, 90% and compute mean absolute pixel difference (MAD).
     HARD-FAILS if MAD < min_mad (static frozen slideshow)."""
     import subprocess
@@ -106,15 +108,20 @@ def analyze_video_motion(mp4_path: Path, min_mad: float = 1.5) -> dict[str, obje
         return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "missing mp4"}
 
     ff_exe = resolve_ffmpeg()
-    ffprobe_exe = str(Path(ff_exe).with_name("ffprobe.exe")) if Path(ff_exe).with_name("ffprobe.exe").is_file() else "ffprobe"
-    probe = subprocess.run(
-        [ffprobe_exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(mp4_path)],
-        capture_output=True, text=True, check=False,
-    )
-    try:
-        dur = max(0.2, float(probe.stdout.strip()))
-    except Exception:
-        dur = 1.0
+    cfg = load_yaml("visual_guardrails.yaml")
+    if min_mad is None:
+        min_mad = float(cfg["motion"]["min_pair_mad"])
+    dur = probe_media_duration(mp4_path)
+    if dur <= 0:
+        raise ValueError(f"Invalid video duration: {mp4_path}")
+    fmt = cfg["video"]["safe_zones"][video_format]
+    zone = fmt["captions"]
+    mask = np.ones((240, 240), dtype=bool)
+    x0 = max(0, min(240, math.floor(240 * zone["x_min"] / fmt["width"])))
+    x1 = max(0, min(240, math.ceil(240 * zone["x_max"] / fmt["width"])))
+    y0 = max(0, min(240, math.floor(240 * zone["y_min"] / fmt["height"])))
+    y1 = max(0, min(240, math.ceil(240 * zone["y_max"] / fmt["height"])))
+    mask[y0:y1, x0:x1] = False
 
     arrays: list[np.ndarray] = []
     with tempfile.TemporaryDirectory() as td:
@@ -123,7 +130,7 @@ def analyze_video_motion(mp4_path: Path, min_mad: float = 1.5) -> dict[str, obje
             ts = max(0.0, min(dur - 0.05, dur * frac))
             subprocess.run(
                 [ff_exe, "-y", "-loglevel", "error", "-ss", f"{ts:.3f}", "-i", str(mp4_path), "-frames:v", "1", str(out_png)],
-                check=False,
+                check=True,
             )
             if out_png.is_file():
                 with Image.open(out_png) as im:
@@ -132,8 +139,8 @@ def analyze_video_motion(mp4_path: Path, min_mad: float = 1.5) -> dict[str, obje
     if len(arrays) < 3:
         return {"video": str(mp4_path), "passed": False, "mad_10_50": 0.0, "mad_50_90": 0.0, "flag": "insufficient frames"}
 
-    mad_12 = float(np.mean(np.abs(arrays[0] - arrays[1])))
-    mad_23 = float(np.mean(np.abs(arrays[1] - arrays[2])))
+    mad_12 = float(np.mean(np.abs(arrays[0] - arrays[1])[mask]))
+    mad_23 = float(np.mean(np.abs(arrays[1] - arrays[2])[mask]))
     min_pair = min(mad_12, mad_23)
     passed = min_pair >= min_mad
     return {
@@ -153,10 +160,10 @@ def analyze_frame_visibility(
 ) -> dict[str, object]:
     """Automated visibility metrics on a rendered still (crushed dark / washed out / muddy)."""
     cfg = (guardrails or load_yaml("visual_guardrails.yaml")).get("visibility") or {}
-    min_mean = float(cfg.get("min_frame_mean_luminance", 0.14))
-    max_mean = float(cfg.get("max_frame_mean_luminance", 0.88))
+    min_mean = float(cfg["min_dark_frame_mean_luminance"] if allow_dark_silhouette else cfg["min_frame_mean_luminance"])
+    max_mean = float(cfg["max_frame_mean_luminance"])
     max_black = float(cfg.get("max_near_black_ratio", 0.55))
-    max_white = float(cfg.get("max_clipped_white_ratio", 0.25))
+    max_white = float(cfg["max_clipped_white_ratio"])
     min_std = float(cfg.get("min_luminance_spread_std", 0.08))
 
     with Image.open(image_path) as im:
@@ -172,15 +179,15 @@ def analyze_frame_visibility(
     clipped_white_ratio = sum(1 for x in lums if x > 0.96) / n
 
     flags: list[str] = []
+    if mean_l < min_mean:
+        flags.append(f"too-dark / crushed frame (mean_luminance={mean_l:.3f} < {min_mean})")
     if not allow_dark_silhouette:
-        if mean_l < min_mean:
-            flags.append(f"too-dark / crushed frame (mean_luminance={mean_l:.3f} < {min_mean})")
         if near_black_ratio > max_black:
             flags.append(f"crushed near-black pixels ({near_black_ratio*100:.1f}% > {max_black*100:.0f}%)")
     if mean_l > max_mean:
         flags.append(f"washed-out / overexposed frame (mean_luminance={mean_l:.3f} > {max_mean})")
-    if clipped_white_ratio > max_white:
-        flags.append(f"clipped white pixels ({clipped_white_ratio*100:.1f}% > {max_white*100:.0f}%)")
+    if clipped_white_ratio >= max_white:
+        flags.append(f"clipped white pixels ({clipped_white_ratio*100:.1f}% >= {max_white*100:.0f}%)")
     if std_l < min_std:
         flags.append(f"low-contrast / muddy frame (luminance_std={std_l:.3f} < {min_std})")
 
@@ -207,6 +214,10 @@ def run_qa_inspection(
     styles_cfg = load_yaml("visual_guardrails.yaml")
 
     manifest = build_manifest(episode_id, debug_safe_zones=True)
+    manifest.qa_status = "pending"
+    (ep_dir / "episode_manifest.json").write_text(
+        manifest.model_dump_json(indent=2), encoding="utf-8"
+    )
     has_3d = any(b.render_track == "track_b_3d" for b in manifest.beats)
 
     if has_3d and use_blender_stills_if_missing:
@@ -286,17 +297,13 @@ def run_qa_inspection(
     sheet_path = ep_dir / "qa_contact_sheet.png"
     sheet.save(sheet_path)
 
-    # Restore debug_safe_zones=False and mark QA passed in manifest
+    # Restore debug_safe_zones=False before evaluating the generated evidence.
     manifest = build_manifest(episode_id, debug_safe_zones=False)
-    manifest.qa_status = "passed"
-    (ep_dir / "episode_manifest.json").write_text(
-        manifest.model_dump_json(indent=2), encoding="utf-8"
-    )
-    sync_to_active_episode(episode_id)
 
     anti_primitive_flags = audit_anti_primitive_rules(manifest)
     visibility_reports: list[dict[str, object]] = []
-    for beat in manifest.beats:
+    motion_reports: list[dict[str, object]] = []
+    for beat in target_beats:
         still_path = stills_dir / f"beat_{beat.index:02d}_still.png"
         if still_path.exists():
             vis = analyze_frame_visibility(
@@ -307,14 +314,19 @@ def run_qa_inspection(
             visibility_reports.append({"beat": beat.index, **vis})
             for vf in vis["flags"]:  # type: ignore[index]
                 anti_primitive_flags.append(f"beat_{beat.index:02d}_visibility: {vf}")
+        else:
+            anti_primitive_flags.append(f"beat_{beat.index:02d}: missing QA still")
+        if beat.render_track == "track_b_3d":
+            video_path = ep_dir / beat.video_file if beat.video_file else ep_dir / "beats" / f"beat_{beat.index:02d}.mp4"
+            motion = analyze_video_motion(video_path, video_format=manifest.format)
+            motion_reports.append({"beat": beat.index, **motion})
+            if not motion["passed"]:
+                anti_primitive_flags.append(f"beat_{beat.index:02d}_motion: {motion['flag']}")
     # Also incorporate Blender metric scale audits (character <= 2.2m & <= 15% tall landmark height)
     for audit_file in sorted(ep_dir.glob("scale_audit_beat_*.json")):
-        try:
-            a_data = json.loads(audit_file.read_text(encoding="utf-8"))
-            for v in a_data.get("violations") or []:
-                anti_primitive_flags.append(f"{audit_file.stem}: {v}")
-        except Exception:
-            pass
+        a_data = json.loads(audit_file.read_text(encoding="utf-8"))
+        for v in a_data.get("violations") or []:
+            anti_primitive_flags.append(f"{audit_file.stem}: {v}")
     if anti_primitive_flags:
         print("[qa] Anti-Primitive & Scale Audit Warnings:")
         for fl in anti_primitive_flags:
@@ -327,8 +339,16 @@ def run_qa_inspection(
         "safe_zone_guides": f"{manifest.format} subject + caption zones",
         "anti_primitive_flags": anti_primitive_flags,
         "visibility_reports": visibility_reports,
+        "motion_reports": motion_reports,
         "status": "passed" if not anti_primitive_flags else "needs_review",
     }
     (ep_dir / "qa_log.json").write_text(json.dumps(qa_log, indent=2), encoding="utf-8")
+    manifest.qa_status = "needs_fix" if anti_primitive_flags else ("pending" if beat_index is not None else "passed")
+    (ep_dir / "episode_manifest.json").write_text(
+        manifest.model_dump_json(indent=2), encoding="utf-8"
+    )
+    sync_to_active_episode(episode_id)
     print(f"[qa] Saved contact sheet -> {sheet_path}")
+    if anti_primitive_flags:
+        raise RuntimeError(f"QA failed with {len(anti_primitive_flags)} finding(s); see {ep_dir / 'qa_log.json'}")
     return sheet_path
