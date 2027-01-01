@@ -18,6 +18,15 @@ class RealAssetRequiredError(RuntimeError):
     """Raised in v4.6 when a real-mode hero landmark has no exact .glb and no Image-to-3D worker."""
 
 
+def _kaggle_url(cfg: dict[str, Any]) -> str:
+    names = (cfg.get("env_url", "KAGGLE_3D_API_URL"), "KAGGLE_3D_API_URL", "KAGGLE_3D_URL")
+    for name in dict.fromkeys(names):
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _find_local_glb(prop_name: str, episode_id: str, series_id: str | None) -> Path | None:
     search_dirs = [
         ASSETS_DIR / "hero_props",
@@ -43,11 +52,11 @@ def _generate_via_kaggle_http(
     prompt: str,
     cfg: dict[str, Any],
 ) -> Path:
-    url = os.getenv(cfg.get("env_url", "KAGGLE_3D_API_URL"), "").strip()
+    url = _kaggle_url(cfg)
     if not url:
         raise RuntimeError(
-            "KAGGLE_3D_API_URL is not set in .env. Start your Kaggle Hunyuan3D-2 / 3D Forge notebook "
-            "and set KAGGLE_3D_API_URL=https://<your-tunnel>/generate in .env."
+            "Neither KAGGLE_3D_API_URL nor KAGGLE_3D_URL is set. Start your Kaggle "
+            "Hunyuan3D-2 / 3D Forge notebook and configure its endpoint."
         )
     api_key = os.getenv(cfg.get("env_key", "KAGGLE_3D_API_KEY"), "").strip()
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
@@ -165,7 +174,7 @@ def generate_hero_meshes(
                 print(f"[mesh_gen] Generated .glb via {backend} -> {target_glb}")
                 continue
             except Exception as exc:
-                if strict:
+                if strict or not allow_proxy_landmarks or _kaggle_url(backends_cfg.get(backend, {})):
                     raise
                 print(f"[mesh_gen] Notice ({backend}): {exc}")
 
@@ -173,7 +182,7 @@ def generate_hero_meshes(
             try:
                 _generate_via_cloud_api(backend, ref_path, target_glb, backends_cfg.get(backend, {}))
             except Exception as exc:
-                if strict:
+                if strict or not allow_proxy_landmarks:
                     raise
                 print(f"[mesh_gen] Notice ({backend}): {exc}")
 

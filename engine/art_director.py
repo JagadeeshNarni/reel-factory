@@ -182,15 +182,23 @@ def enforce_figure_ground_separation(
 
 
 def extract_palette_from_refs(episode_id: str, max_colors: int = 8) -> list[str]:
-    """Extract dominant & accent hex colors from workspace/<id>/refs/ using Pillow."""
+    """Extract colors from the reference manifest, including shared series references."""
     ep_dir = ensure_episode_workspace(episode_id)
     refs_dir = ep_dir / "refs"
-    if not refs_dir.is_dir():
-        return []
+    manifest_path = ep_dir / "refs_manifest.json"
+    if manifest_path.is_file():
+        from engine.schema import RefsManifest
 
-    image_paths = sorted(
-        [p for p in refs_dir.iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")]
-    )
+        manifest = RefsManifest.model_validate_json(manifest_path.read_text(encoding="utf-8"))
+        image_paths = [Path(ref.local_path) for ref in manifest.refs]
+        missing = [str(path) for path in image_paths if not path.is_file()]
+        if missing:
+            raise FileNotFoundError(f"Reference images listed in {manifest_path} are missing: {missing}")
+    else:
+        image_paths = sorted(
+            p for p in refs_dir.iterdir()
+            if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+        ) if refs_dir.is_dir() else []
     if not image_paths:
         return []
 

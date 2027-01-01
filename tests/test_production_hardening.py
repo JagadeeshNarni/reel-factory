@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
-from engine import align, map_builder, qa_inspector, script_gen, tts_engine
+from engine import align, art_director, map_builder, mesh_gen, qa_inspector, script_gen, tts_engine
 from engine.utils import load_yaml
 
 
@@ -28,6 +28,31 @@ class VoiceSelectionTests(unittest.TestCase):
             backend, voice, reason = tts_engine._resolve_episode_voice("te", cfg)
         self.assertEqual((backend, voice), ("sarvam", cfg["languages"]["te"]["default_voice"]))
         self.assertIsNone(reason)
+
+
+class MeshEndpointTests(unittest.TestCase):
+    def test_alias_and_precedence(self):
+        with patch.dict("os.environ", {"KAGGLE_3D_URL": "https://alias.test", "KAGGLE_3D_API_URL": ""}):
+            self.assertEqual(mesh_gen._kaggle_url({}), "https://alias.test")
+        with patch.dict("os.environ", {"KAGGLE_3D_URL": "https://alias.test", "KAGGLE_3D_API_URL": "https://primary.test"}):
+            self.assertEqual(mesh_gen._kaggle_url({}), "https://primary.test")
+
+    def test_configured_worker_failure_is_not_hidden_by_proxy(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ep = Path(temp)
+            ref = SimpleNamespace(prop_name="sample", local_path=str(ep / "ref.png"),
+                                  subject="sample", dominant_palette=[])
+            with (
+                patch.dict("os.environ", {"KAGGLE_3D_URL": "https://alias.test", "KAGGLE_3D_API_URL": ""}),
+                patch.object(mesh_gen, "ensure_episode_workspace", return_value=ep),
+                patch.object(mesh_gen, "ASSETS_DIR", ep),
+                patch.object(mesh_gen, "load_refs_manifest", return_value=SimpleNamespace(refs=[ref])),
+                patch.object(mesh_gen, "_find_local_glb", return_value=None),
+                patch.object(mesh_gen, "_generate_via_kaggle_http", side_effect=RuntimeError("worker unavailable")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "worker unavailable"):
+                    mesh_gen.generate_hero_meshes("sample", backend_override="local_or_kaggle_api",
+                                                   allow_proxy_landmarks=True)
 
 
 class AlignmentTests(unittest.TestCase):
@@ -76,6 +101,28 @@ class ScriptTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(ValueError, "template is English"):
                     script_gen.generate_script("sample")
+
+
+class ArtDirectionTests(unittest.TestCase):
+    def test_extracts_shared_reference_listed_in_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ep = root / "episode"
+            ep.mkdir()
+            image = root / "shared.png"
+            Image.new("RGB", (120, 120), (180, 90, 30)).save(image)
+            from engine.schema import RefPhotoItem, RefsManifest
+
+            ref = RefPhotoItem(subject="sample", prop_name="sample", local_path=str(image),
+                               source_url="https://example.test", attribution="test",
+                               width=120, height=120)
+            manifest = RefsManifest(episode_id="sample", refs=[ref])
+            (ep / "refs_manifest.json").write_text(manifest.model_dump_json(), encoding="utf-8")
+            with patch.object(art_director, "ensure_episode_workspace", return_value=ep):
+                self.assertTrue(art_director.extract_palette_from_refs("sample"))
+                image.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    art_director.extract_palette_from_refs("sample")
 
 
 class SatelliteTests(unittest.TestCase):

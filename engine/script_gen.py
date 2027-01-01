@@ -383,7 +383,7 @@ def generate_script(
     social_json_path: str | None = None,
     skip_lint: bool = False,
 ) -> EpisodeSpec:
-    """Generate scripts/<id>_script.md, scripts/<id>_beats.json, and scripts/<id>_social.json."""
+    """Validate authored beats and produce script artifacts; the English template is only a placeholder."""
     brief = load_story_brief(episode_id)
     ep_dir = ensure_episode_workspace(episode_id)
     SCRIPTS_DIR.mkdir(parents=True, exist_ok=True)
